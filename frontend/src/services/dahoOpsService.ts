@@ -145,6 +145,66 @@ export interface MonitoringVillageItem {
   evidence_photo_urls?: string[];
 }
 
+export interface GeographicDistributionItem {
+  unit_id: string;
+  code: string;
+  name_gu: string;
+  name_en: string;
+  level: 'DISTRICT' | 'TALUKA' | 'VILLAGE';
+  eligible_count: number;
+  vaccinated_count: number;
+  remaining_count: number;
+  completion_percentage: number;
+  total_villages_count: number;
+}
+
+export interface SpeciesDistributionItem {
+  species_code: string;
+  species_name_gu: string;
+  species_name_en: string;
+  eligible_count: number;
+  vaccinated_count: number;
+  remaining_count: number;
+  completion_percentage: number;
+}
+
+export interface VaccineStockDemandAnalysis {
+  disease_code: string;
+  vaccine_code?: string;
+  vaccine_name?: string;
+  required_doses: number;
+  current_stock_doses: number;
+  shortage_doses: number;
+  is_sufficient: boolean;
+  advisory_message_gu: string;
+}
+
+export interface CampaignEligibleAnimal {
+  animal_id: string;
+  animal_code: string;
+  tag_number?: string | null;
+  species_code: string;
+  species_name_gu: string;
+  sex: string;
+  age_months?: number | null;
+  farmer_id: string;
+  farmer_name: string;
+  farmer_mobile?: string | null;
+  village_id: string;
+  village_name_gu: string;
+  taluka_name_gu?: string | null;
+  district_name_gu?: string | null;
+  is_vaccinated: boolean;
+  vaccinated_date?: string | null;
+}
+
+export interface CampaignEligibleAnimalsResponse {
+  items: CampaignEligibleAnimal[];
+  total_count: number;
+  page: number;
+  page_size: number;
+}
+
 export interface CampaignMonitoringData {
   campaign_id: string;
   campaign_code: string;
@@ -164,6 +224,10 @@ export interface CampaignMonitoringData {
   verified_villages_count?: number;
   rejected_villages_count?: number;
   villages: MonitoringVillageItem[];
+  district_distribution?: GeographicDistributionItem[];
+  taluka_distribution?: GeographicDistributionItem[];
+  species_distribution?: SpeciesDistributionItem[];
+  vaccine_demand?: VaccineStockDemandAnalysis | null;
 }
 
 export interface CampaignItem {
@@ -317,6 +381,8 @@ export const dahoOpsService = {
       min_age_months?: number;
       max_age_months?: number;
       species_codes?: string[];
+      interval_months?: number;
+      is_recurring_schedule?: boolean;
       notes?: string;
       programmes?: { species_code: string; programme_code: string }[];
     }
@@ -339,6 +405,34 @@ export const dahoOpsService = {
       {},
       20000
     );
+  },
+
+  async getCampaignEligibleAnimals(
+    apiBaseUrl: string,
+    campaignId: string,
+    params?: {
+      search?: string;
+      species_code?: string;
+      status?: string;
+      taluka_id?: string;
+      village_id?: string;
+      page?: number;
+      page_size?: number;
+    }
+  ): Promise<CampaignEligibleAnimalsResponse> {
+    const sp = new URLSearchParams();
+    if (params?.search) sp.set('search', params.search);
+    if (params?.species_code) sp.set('species_code', params.species_code);
+    if (params?.status) sp.set('status', params.status);
+    if (params?.taluka_id) sp.set('taluka_id', params.taluka_id);
+    if (params?.village_id) sp.set('village_id', params.village_id);
+    if (params?.page) sp.set('page', String(params.page));
+    if (params?.page_size) sp.set('page_size', String(params.page_size));
+
+    const query = sp.toString() ? `?${sp.toString()}` : '';
+    const res = await authFetch(apiBaseUrl, `/api/v1/campaigns/${campaignId}/eligible-animals${query}`);
+    if (!res.ok) throw new Error(`પાત્ર પશુઓની યાદી મેળવવામાં નિષ્ફળ: HTTP ${res.status}`);
+    return res.json();
   },
 
   async activateCampaign(

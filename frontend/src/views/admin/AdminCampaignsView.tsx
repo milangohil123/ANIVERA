@@ -4,7 +4,6 @@ import { Button } from '../../components/common/Button';
 import { StatusChip } from '../../components/common/StatusChip';
 import { FormField } from '../../components/common/FormField';
 import { Modal } from '../../components/common/Modal';
-import { StateView } from '../../components/common/StateView';
 import { KpiCard } from '../../components/common/KpiCard';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -12,32 +11,24 @@ import {
   type CampaignItem,
   type CampaignCreationMeta,
   type CampaignMonitoringData,
-  type VillageWithVO,
-  type TalukaOption,
 } from '../../services/dahoOpsService';
 import { adminService, type DistrictItem } from '../../services/adminService';
 import { masterService, type DiseaseItem, type VaccineItem } from '../../services/masterService';
+import { CampaignMonitoringModal } from '../../components/campaigns/CampaignMonitoringModal';
 import {
   Plus,
   RotateCcw,
   Megaphone,
-  Calendar,
   CheckCircle2,
   AlertCircle,
   Search,
   Eye,
-  Users,
   Building,
   Clock,
   Globe,
-  Filter,
   Layers,
   Sparkles,
   MapPin,
-  CheckSquare,
-  Square,
-  ChevronDown,
-  ChevronUp,
 } from 'lucide-react';
 
 const campaignSchema = z.object({
@@ -145,7 +136,7 @@ export const AdminCampaignsView: React.FC = () => {
       const [distResult, metaResult, disResult] = await Promise.allSettled([
         adminService.listDistricts(apiBaseUrl),
         dahoOpsService.getCreationMeta(apiBaseUrl),
-        masterService.listDiseases(apiBaseUrl, { activeOnly: true }),
+        masterService.listDiseases(apiBaseUrl, true),
       ]);
 
       if (distResult.status === 'fulfilled' && Array.isArray(distResult.value)) {
@@ -482,7 +473,7 @@ export const AdminCampaignsView: React.FC = () => {
           <Button
             variant="outline"
             onClick={loadCampaigns}
-            icon={<RotateCcw className="w-4 h-4" />}
+            leftIcon={<RotateCcw className="w-4 h-4" />}
             disabled={isLoading}
           >
             રીફ્રેશ
@@ -490,7 +481,7 @@ export const AdminCampaignsView: React.FC = () => {
           <Button
             variant="primary"
             onClick={handleOpenCreateModal}
-            icon={<Plus className="w-4 h-4" />}
+            leftIcon={<Plus className="w-4 h-4" />}
             className="bg-emerald-700 hover:bg-emerald-800 text-white shadow-sm"
           >
             + નવી રાજ્યવ્યાપી ઝુંબેશ શરૂ કરો
@@ -501,11 +492,10 @@ export const AdminCampaignsView: React.FC = () => {
       {/* Notice Banner */}
       {notice && (
         <div
-          className={`p-4 rounded-xl flex items-center justify-between text-sm ${
-            notice.type === 'success'
-              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-              : 'bg-rose-50 text-rose-800 border border-rose-200'
-          }`}
+          className={`p-4 rounded-xl flex items-center justify-between text-sm ${notice.type === 'success'
+            ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+            : 'bg-rose-50 text-rose-800 border border-rose-200'
+            }`}
         >
           <div className="flex items-center gap-2">
             {notice.type === 'success' ? (
@@ -527,28 +517,28 @@ export const AdminCampaignsView: React.FC = () => {
       {/* KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard
-          title="કુલ ઝુંબેશો (Total Campaigns)"
+          label="કુલ ઝુંબેશો (Total Campaigns)"
           value={totalCampaigns}
           icon={<Megaphone className="w-5 h-5 text-emerald-700" />}
-          changeLabel="રાજ્ય કક્ષાએ રેકોર્ડ થયેલ"
+          subtext="રાજ્ય કક્ષાએ રેકોર્ડ થયેલ"
         />
         <KpiCard
-          title="સક્રિય ઝુંબેશો (Active Drives)"
+          label="સક્રિય ઝુંબેશો (Active Drives)"
           value={activeCampaigns}
           icon={<CheckCircle2 className="w-5 h-5 text-teal-600" />}
-          changeLabel="હાલ પ્રગતિમાં"
+          subtext="હાલ પ્રગતિમાં"
         />
         <KpiCard
-          title="સરેરાશ કવરેજ દર (Statewide Coverage)"
+          label="સરેરાશ કવરેજ દર (Statewide Coverage)"
           value={`${avgCoverage}%`}
           icon={<Globe className="w-5 h-5 text-blue-600" />}
-          changeLabel="તમામ જિલ્લાઓનો એકંદર દર"
+          subtext="તમામ જિલ્લાઓનો એકંદર દર"
         />
         <KpiCard
-          title="સંપૂર્ણ થયેલ ઝુંબેશો (Concluded)"
+          label="સંપૂર્ણ થયેલ ઝુંબેશો (Concluded)"
           value={closedCampaigns}
           icon={<Clock className="w-5 h-5 text-slate-600" />}
-          changeLabel="સફળતાપૂર્વક પૂર્ણ"
+          subtext="સફળતાપૂર્વક પૂર્ણ"
         />
       </div>
 
@@ -560,11 +550,10 @@ export const AdminCampaignsView: React.FC = () => {
             <button
               key={st}
               onClick={() => setStatusFilter(st)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                statusFilter === st
-                  ? 'bg-emerald-700 text-white shadow-sm'
-                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-              }`}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${statusFilter === st
+                ? 'bg-emerald-700 text-white shadow-sm'
+                : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                }`}
             >
               {st === 'ALL' && 'તમામ'}
               {st === 'ACTIVE' && 'સક્રિય (Active)'}
@@ -656,13 +645,13 @@ export const AdminCampaignsView: React.FC = () => {
 
                     {(camp.min_age_months !== null && camp.min_age_months !== undefined ||
                       camp.max_age_months !== null && camp.max_age_months !== undefined) && (
-                      <div className="flex items-center justify-between">
-                        <span className="text-gray-500">પાત્ર વય મર્યાદા:</span>
-                        <span className="font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
-                          {camp.min_age_months ?? 0} થી {camp.max_age_months ?? 'કોઈ મર્યાદા નહિ'} મહિના
-                        </span>
-                      </div>
-                    )}
+                        <div className="flex items-center justify-between">
+                          <span className="text-gray-500">પાત્ર વય મર્યાદા:</span>
+                          <span className="font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
+                            {camp.min_age_months ?? 0} થી {camp.max_age_months ?? 'કોઈ મર્યાદા નહિ'} મહિના
+                          </span>
+                        </div>
+                      )}
 
                     <div className="flex items-center justify-between">
                       <span className="text-gray-500">સમયગાળો:</span>
@@ -698,10 +687,10 @@ export const AdminCampaignsView: React.FC = () => {
                   <Button
                     variant="outline"
                     className="w-full text-xs font-semibold py-2 justify-center border-gray-200 text-gray-700 hover:bg-emerald-50 hover:text-emerald-800"
-                    icon={<Eye className="w-3.5 h-3.5" />}
+                    leftIcon={<Eye className="w-3.5 h-3.5" />}
                     onClick={() => handleOpenMonitoring(camp)}
                   >
-                    મોનિટરિંગ અને વિગતો
+                    દેખરેખ અને વિગત (Monitoring & Analysis)
                   </Button>
                 </div>
               </div>
@@ -869,11 +858,10 @@ export const AdminCampaignsView: React.FC = () => {
                 return (
                   <label
                     key={sp.code}
-                    className={`flex items-center gap-2 p-2.5 rounded-xl border text-xs cursor-pointer transition-colors ${
-                      isChecked
-                        ? 'bg-emerald-50 border-emerald-400 text-emerald-900 font-bold'
-                        : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'
-                    }`}
+                    className={`flex items-center gap-2 p-2.5 rounded-xl border text-xs cursor-pointer transition-colors ${isChecked
+                      ? 'bg-emerald-50 border-emerald-400 text-emerald-900 font-bold'
+                      : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'
+                      }`}
                   >
                     <input
                       type="checkbox"
@@ -1052,11 +1040,10 @@ export const AdminCampaignsView: React.FC = () => {
                 return (
                   <label
                     key={d.id}
-                    className={`flex items-center gap-2 p-2 rounded-lg border text-xs cursor-pointer transition-colors ${
-                      isSelected
-                        ? 'bg-emerald-50 border-emerald-400 text-emerald-900 font-bold'
-                        : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-100'
-                    }`}
+                    className={`flex items-center gap-2 p-2 rounded-lg border text-xs cursor-pointer transition-colors ${isSelected
+                      ? 'bg-emerald-50 border-emerald-400 text-emerald-900 font-bold'
+                      : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-100'
+                      }`}
                   >
                     <input
                       type="checkbox"
@@ -1153,11 +1140,10 @@ export const AdminCampaignsView: React.FC = () => {
                     return (
                       <label
                         key={v.id}
-                        className={`flex items-center gap-1.5 p-1.5 rounded text-xs cursor-pointer border ${
-                          isSelected
-                            ? 'bg-emerald-50 border-emerald-300 text-emerald-900 font-semibold'
-                            : 'border-transparent hover:bg-gray-50 text-gray-700'
-                        }`}
+                        className={`flex items-center gap-1.5 p-1.5 rounded text-xs cursor-pointer border ${isSelected
+                          ? 'bg-emerald-50 border-emerald-300 text-emerald-900 font-semibold'
+                          : 'border-transparent hover:bg-gray-50 text-gray-700'
+                          }`}
                       >
                         <input
                           type="checkbox"
@@ -1267,94 +1253,17 @@ export const AdminCampaignsView: React.FC = () => {
       </Modal>
 
       {/* ========================================================================= */}
-      {/* Campaign Monitoring Drilldown Modal                                       */}
+      {/* Campaign Monitoring & Eligible Animals Analysis Drilldown Modal           */}
       {/* ========================================================================= */}
-      <Modal
+      <CampaignMonitoringModal
         isOpen={isMonitoringModalOpen}
         onClose={() => setIsMonitoringModalOpen(false)}
-        title={`ઝુંબેશ મોનિટરિંગ: ${selectedCampaignForMonitoring?.name || ''} (${selectedCampaignForMonitoring?.code || ''})`}
-        size="xl"
-      >
-        {isLoadingMonitoring ? (
-          <div className="p-8 text-center">
-            <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-emerald-700 mb-2" />
-            <p className="text-xs text-gray-500">મોનિટરિંગ ડેટા લોડ થઈ રહ્યો છે...</p>
-          </div>
-        ) : !monitoringData ? (
-          <div className="p-8 text-center text-xs text-gray-500">
-            કોઈ મોનિટરિંગ માહિતી ઉપલબ્ધ નથી.
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {/* Completion Summary */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-gray-50 p-4 rounded-xl border border-gray-200">
-              <div>
-                <span className="text-xs text-gray-500">કુલ પાત્ર પશુધન:</span>
-                <p className="text-base font-bold text-gray-900 mt-0.5">
-                  {monitoringData.actual_eligible_count?.toLocaleString() || 0}
-                </p>
-              </div>
-              <div>
-                <span className="text-xs text-gray-500">રસીકરણ થયેલ:</span>
-                <p className="text-base font-bold text-emerald-700 mt-0.5">
-                  {monitoringData.total_vaccinated_count?.toLocaleString() || 0}
-                </p>
-              </div>
-              <div>
-                <span className="text-xs text-gray-500">બાકી પશુધન:</span>
-                <p className="text-base font-bold text-amber-600 mt-0.5">
-                  {monitoringData.total_remaining_count?.toLocaleString() || 0}
-                </p>
-              </div>
-              <div>
-                <span className="text-xs text-gray-500">એકંદર પૂર્ણતા દર:</span>
-                <p className="text-base font-bold text-emerald-700 mt-0.5">
-                  {monitoringData.overall_completion_percentage}%
-                </p>
-              </div>
-            </div>
-
-            {/* Village Details Breakdown */}
-            <div>
-              <h4 className="text-xs font-bold text-gray-700 uppercase tracking-wider mb-2">
-                ગામ-વાર સ્ટાફ સ્થિતિ અને રસીકરણ પ્રગતિ ({monitoringData.villages?.length || 0} ગામો)
-              </h4>
-              <div className="max-h-80 overflow-y-auto border border-gray-200 rounded-xl divide-y divide-gray-100">
-                {monitoringData.villages?.map((v) => (
-                  <div key={v.village_id} className="p-3 bg-white hover:bg-gray-50 flex items-center justify-between text-xs">
-                    <div>
-                      <p className="font-bold text-gray-900">{v.village_name_gu} ({v.village_name_en})</p>
-                      <p className="text-[11px] text-gray-500">
-                        તાલુકો: {v.taluka_name || 'લાગુ નથી'} | કોડ: {v.village_code}
-                      </p>
-                      <p className="text-[11px] text-gray-600 mt-0.5">
-                        વેટરનરી અધિકારી (VO): {v.assigned_vo?.full_name || 'સોંપાયેલ નથી'}
-                      </p>
-                    </div>
-                    <div className="text-right">
-                      <div className="font-bold text-gray-800">
-                        {v.vaccinated_count} / {v.eligible_count}
-                      </div>
-                      <div className="text-[11px] text-emerald-700 font-semibold">
-                        {v.completion_percentage}% પૂર્ણ
-                      </div>
-                      <div className="text-[10px] text-gray-400">
-                        બાકી: {v.remaining_count}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex justify-end pt-3 border-t border-gray-100">
-              <Button variant="outline" onClick={() => setIsMonitoringModalOpen(false)}>
-                બંધ કરો
-              </Button>
-            </div>
-          </div>
-        )}
-      </Modal>
+        campaignId={selectedCampaignForMonitoring?.id || ''}
+        campaignName={selectedCampaignForMonitoring?.name || selectedCampaignForMonitoring?.code || ''}
+        campaignCode={selectedCampaignForMonitoring?.code || ''}
+        userRole="SYSTEM_ADMIN"
+        defaultGeographicLevel="DISTRICT"
+      />
     </div>
   );
 };

@@ -3,6 +3,7 @@ import { useAuth } from '../../context/AuthContext';
 import { adminService } from '../../services/adminService';
 import { masterService, type DiseaseItem, type VaccineItem, type SpeciesItem } from '../../services/masterService';
 import { dahoOpsService, type CampaignMonitoringData } from '../../services/dahoOpsService';
+import { CampaignMonitoringModal } from '../../components/campaigns/CampaignMonitoringModal';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
 import { Modal } from '../../components/common/Modal';
@@ -402,7 +403,7 @@ export const TahoCampaignsView: React.FC = () => {
                     onClick={() => handleOpenMonitoring(camp)}
                     leftIcon={<Eye className="w-3 h-3 text-[#135D43]" />}
                   >
-                    મોનિટરિંગ અને ચકાસણી
+                    દેખરેખ અને વિગત
                   </Button>
                 </div>
               </Card>
@@ -603,204 +604,19 @@ export const TahoCampaignsView: React.FC = () => {
         </form>
       </Modal>
 
-      {/* 4. Detailed Campaign Monitoring Modal */}
-      <Modal
+      {/* 4. Comprehensive Campaign Monitoring & Eligible Animals Analysis Modal */}
+      <CampaignMonitoringModal
         isOpen={isMonitoringModalOpen}
         onClose={() => setIsMonitoringModalOpen(false)}
-        title={`તાલુકા ઝુંબેશ મોનિટરિંગ: ${selectedCampaignForMonitoring?.name || selectedCampaignForMonitoring?.code || ''}`}
-        maxWidth="lg"
-      >
-        {isLoadingMonitoring ? (
-          <StateView state="loading" message="ઝુંબેશ મોનિટરિંગ ડેટા લોડ થઈ રહ્યો છે..." />
-        ) : !monitoringData ? (
-          <StateView state="error" title="ડેટા મળ્યો નથી" message="આ ઝુંબેશ માટે મોનિટરિંગ માહિતી ઉપલબ્ધ નથી." />
-        ) : (
-          <div className="space-y-4 max-h-[80vh] overflow-y-auto px-1 pr-2 text-xs font-body">
-            {/* Top Stat Cards */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              <div className="p-3 rounded-xl bg-blue-50 border border-blue-200">
-                <div className="text-[11px] text-blue-700 font-medium">આયોજિત લક્ષ્યાંક</div>
-                <div className="text-lg font-bold text-blue-900 font-mono mt-0.5">
-                  {selectedCampaignForMonitoring?.target_animals_count || '-'}
-                </div>
-              </div>
-              <div className="p-3 rounded-xl bg-purple-50 border border-purple-200">
-                <div className="text-[11px] text-purple-700 font-medium">વાસ્તવિક પાત્ર પશુઓ</div>
-                <div className="text-lg font-bold text-purple-900 font-mono mt-0.5">
-                  {monitoringData.actual_eligible_count}
-                </div>
-              </div>
-              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
-                <div className="text-[11px] text-emerald-700 font-medium">રસીકરણ થયેલ</div>
-                <div className="text-lg font-bold text-emerald-900 font-mono mt-0.5">
-                  {monitoringData.total_vaccinated_count}
-                </div>
-              </div>
-              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200">
-                <div className="text-[11px] text-amber-700 font-medium">બાકી પશુઓ</div>
-                <div className="text-lg font-bold text-amber-900 font-mono mt-0.5">
-                  {monitoringData.total_remaining_count}
-                </div>
-              </div>
-            </div>
+        campaignId={selectedCampaignForMonitoring?.id || ''}
+        campaignName={selectedCampaignForMonitoring?.name || selectedCampaignForMonitoring?.code || ''}
+        campaignCode={selectedCampaignForMonitoring?.code || ''}
+        userRole="TAHO"
+        defaultGeographicLevel="VILLAGE"
+        onAssignStaff={(v) => handleOpenTahoAssignStaff(v)}
+        onVerificationReview={(v) => handleOpenVerificationReview(v)}
+      />
 
-            {/* Campaign Village Lifecycle & Verification KPIs */}
-            <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 text-center text-xs">
-              <div className="p-2 rounded-lg bg-slate-50 border border-slate-200">
-                <span className="text-[10px] text-slate-500 font-semibold block">કુલ ગામો</span>
-                <span className="text-sm font-bold text-slate-800 font-mono block mt-0.5">{monitoringData.villages.length}</span>
-              </div>
-              <div className="p-2 rounded-lg bg-blue-50/70 border border-blue-200">
-                <span className="text-[10px] text-blue-700 font-semibold block">સોંપાયેલ ગામો</span>
-                <span className="text-sm font-bold text-blue-800 font-mono block mt-0.5">
-                  {monitoringData.assigned_villages_count ?? monitoringData.villages.filter((v) => v.vo_acceptance_status === 'ACCEPTED').length}
-                </span>
-              </div>
-              <div className="p-2 rounded-lg bg-indigo-50/70 border border-indigo-200">
-                <span className="text-[10px] text-indigo-700 font-semibold block">ચાલુ કામગીરી</span>
-                <span className="text-sm font-bold text-indigo-800 font-mono block mt-0.5">
-                  {monitoringData.in_progress_villages_count ?? 0}
-                </span>
-              </div>
-              <div className="p-2 rounded-lg bg-amber-50/70 border border-amber-200">
-                <span className="text-[10px] text-amber-700 font-semibold block">ચકાસણી પેન્ડિંગ</span>
-                <span className="text-sm font-bold text-amber-800 font-mono block mt-0.5">
-                  {monitoringData.submitted_villages_count ?? 0}
-                </span>
-              </div>
-              <div className="p-2 rounded-lg bg-emerald-50/70 border border-emerald-200">
-                <span className="text-[10px] text-emerald-700 font-semibold block">પ્રમાણિત પૂર્ણ</span>
-                <span className="text-sm font-bold text-emerald-800 font-mono block mt-0.5">
-                  {monitoringData.verified_villages_count ?? 0}
-                </span>
-              </div>
-              <div className="p-2 rounded-lg bg-red-50/70 border border-red-200">
-                <span className="text-[10px] text-red-700 font-semibold block">સુધારણા જરૂરી</span>
-                <span className="text-sm font-bold text-red-800 font-mono block mt-0.5">
-                  {monitoringData.rejected_villages_count ?? 0}
-                </span>
-              </div>
-            </div>
-
-            {/* Overall Progress Bar */}
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-              <div className="flex justify-between items-center text-xs font-semibold text-slate-800 mb-1.5">
-                <span>એકંદર પૂર્ણતા દર</span>
-                <span className="font-mono text-emerald-700 font-bold">{monitoringData.overall_completion_percentage}%</span>
-              </div>
-              <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-emerald-600 rounded-full transition-all duration-300"
-                  style={{ width: `${Math.min(100, monitoringData.overall_completion_percentage)}%` }}
-                />
-              </div>
-            </div>
-
-            {/* Village-Wise Breakdown Table */}
-            <div>
-              <h5 className="text-xs font-bold text-slate-800 mb-2">
-                ગામ-વાર સ્ટાફ સ્થિતિ અને રસીકરણ પ્રગતિ ({monitoringData.villages.length} ગામો)
-              </h5>
-
-              <div className="space-y-2">
-                {monitoringData.villages.map((v) => {
-                  const verifBadge =
-                    v.verification_status === 'VERIFIED_COMPLETED' ? (
-                      <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold border border-emerald-300">
-                        ✓ પ્રમાણિત (મંજૂર)
-                      </span>
-                    ) : v.verification_status === 'SUBMITTED_FOR_VERIFICATION' ? (
-                      <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold border border-amber-300">
-                        ⏳ ચકાસણી પેન્ડિંગ
-                      </span>
-                    ) : v.verification_status === 'REJECTED' ? (
-                      <span className="text-[11px] px-2 py-0.5 rounded-full bg-red-100 text-red-800 font-bold border border-red-300">
-                        ✕ સુધારણા જરૂરી
-                      </span>
-                    ) : (
-                      <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-medium">
-                        {v.vaccinated_count > 0 ? 'ચાલુ છે' : 'સોંપાયેલ'}
-                      </span>
-                    );
-
-                  return (
-                    <div key={v.village_id} className="p-3 rounded-xl border bg-white shadow-2xs space-y-2">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-b pb-2">
-                        <div>
-                          <div className="font-bold text-xs text-slate-900">
-                            {v.village_name_gu} ({v.village_name_en || v.village_code})
-                          </div>
-                          <div className="text-[10px] text-slate-500">
-                            તાલુકો: {v.taluka_name || '-'} | કોડ: {v.village_code}
-                          </div>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {verifBadge}
-                          <button
-                            type="button"
-                            onClick={() => handleOpenVerificationReview(v)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-[11px] font-bold text-emerald-800 shadow-2xs transition-colors cursor-pointer"
-                          >
-                            <CheckCircle2 className="w-3 h-3 text-emerald-700" />
-                            <span>ચકાસણી સમીક્ષા</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleOpenTahoAssignStaff(v)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 text-[11px] font-bold text-slate-700 shadow-2xs transition-colors cursor-pointer"
-                          >
-                            <UserPlus className="w-3 h-3 text-[#135D43]" />
-                            <span>+ સ્ટાફ સોંપો</span>
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs pt-1">
-                        <div>
-                          <span className="text-[10px] text-slate-500 block">વેટરનરી અધિકારી (VO)</span>
-                          <span className="font-semibold text-slate-800">
-                            {v.assigned_vo ? v.assigned_vo.full_name : 'નિયુક્ત નથી'}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-[10px] text-slate-500 block">પાત્ર / રસીકરણ</span>
-                          <span className="font-mono font-semibold text-slate-800">
-                            {v.eligible_count} / {v.vaccinated_count}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-[10px] text-slate-500 block">બાકી પશુઓ</span>
-                          <span className="font-mono font-semibold text-amber-700">{v.remaining_count}</span>
-                        </div>
-                        <div>
-                          <span className="text-[10px] text-slate-500 block">પૂર્ણતા</span>
-                          <span className="font-mono font-bold text-emerald-700">{v.completion_percentage}%</span>
-                        </div>
-                      </div>
-
-                      {v.assigned_fws && v.assigned_fws.length > 0 && (
-                        <div className="text-[11px] text-slate-600 bg-slate-50 p-2 rounded-lg flex items-center gap-1.5">
-                          <Users className="w-3.5 h-3.5 text-slate-400" />
-                          <span>
-                            સોંપાયેલ ક્ષેત્રીય કાર્યકરો:{' '}
-                            <strong>{v.assigned_fws.map((f: any) => f.full_name).join(', ')}</strong>
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="flex justify-end pt-2 border-t">
-              <Button variant="outline" size="sm" onClick={() => setIsMonitoringModalOpen(false)}>
-                બંધ કરો
-              </Button>
-            </div>
-          </div>
-        )}
-      </Modal>
 
       {/* 5. Assign Staff Modal */}
       <Modal

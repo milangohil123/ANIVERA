@@ -272,6 +272,66 @@ class CampaignMonitoringVillageItem(BaseModel):
     verification_notes: Optional[str] = None
 
 
+class GeographicDistributionItem(BaseModel):
+    unit_id: uuid.UUID
+    code: str
+    name_gu: str
+    name_en: str
+    level: str  # "DISTRICT", "TALUKA", "VILLAGE"
+    eligible_count: int = 0
+    vaccinated_count: int = 0
+    remaining_count: int = 0
+    completion_percentage: float = 0.0
+    total_villages_count: int = 1
+
+
+class SpeciesDistributionItem(BaseModel):
+    species_code: str
+    species_name_gu: str
+    species_name_en: str
+    eligible_count: int = 0
+    vaccinated_count: int = 0
+    remaining_count: int = 0
+    completion_percentage: float = 0.0
+
+
+class VaccineStockDemandAnalysis(BaseModel):
+    disease_code: str
+    vaccine_code: Optional[str] = None
+    vaccine_name: Optional[str] = None
+    required_doses: int = 0
+    current_stock_doses: int = 0
+    shortage_doses: int = 0
+    is_sufficient: bool = True
+    advisory_message_gu: str
+
+
+class CampaignEligibleAnimalItem(BaseModel):
+    animal_id: uuid.UUID
+    animal_code: str
+    tag_number: Optional[str] = None
+    species_code: str
+    species_name_gu: str
+    sex: str
+    age_months: Optional[int] = None
+    farmer_id: uuid.UUID
+    farmer_name: str
+    farmer_mobile: Optional[str] = None
+    village_id: uuid.UUID
+    village_name_gu: str
+    taluka_name_gu: Optional[str] = None
+    district_name_gu: Optional[str] = None
+    is_vaccinated: bool = False
+    vaccinated_date: Optional[date] = None
+
+
+class CampaignEligibleAnimalsListResponse(BaseModel):
+    items: List[CampaignEligibleAnimalItem] = Field(default_factory=list)
+    total_count: int = 0
+    page: int = 1
+    page_size: int = 20
+
+
 class CampaignMonitoringResponse(BaseModel):
     campaign_id: uuid.UUID
     campaign_code: str
@@ -293,6 +353,10 @@ class CampaignMonitoringResponse(BaseModel):
     unassigned_villages_count: int = 0
     assigned_staff_count: int = 0
     villages: List[CampaignMonitoringVillageItem] = Field(default_factory=list)
+    district_distribution: List[GeographicDistributionItem] = Field(default_factory=list)
+    taluka_distribution: List[GeographicDistributionItem] = Field(default_factory=list)
+    species_distribution: List[SpeciesDistributionItem] = Field(default_factory=list)
+    vaccine_demand: Optional[VaccineStockDemandAnalysis] = None
 
 
 class CampaignBulkAssignWorkersRequest(BaseModel):

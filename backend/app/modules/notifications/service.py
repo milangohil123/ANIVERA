@@ -89,8 +89,8 @@ GUJARATI_TEMPLATES: Dict[str, Dict[str, str]] = {
         "body": "તમારા મંડળી કાર્યક્ષેત્ર ગામ {village_name} માટે વેટરનરી ઓફિસર તરીકે ડૉ. {vo_name} ની નિમણૂક કરવામાં આવી છે.",
     },
     "CAMPAIGN_FARMER_ANNOUNCEMENT": {
-        "title": "આગામી પશુ રસીકરણ ઝુંબેશ",
-        "body": "તમારા ગામ {village_name} માં રસીકરણ ઝુંબેશ '{campaign_name}' ({disease_code}) શરૂ થનાર છે. તમારા {eligible_count} પશુઓ આ ઝુંબેશ હેઠળ પાત્ર છે. કૃપા કરીને રસીકરણ માટે તૈયાર રાખો.",
+        "title": "રસીકરણ અભિયાન સૂચના",
+        "body": "આ રસીકરણ અભિયાન '{campaign_name}' ({disease_code}) શરૂ કરવામાં આવ્યું છે અને તમારા {eligible_count} પશુઓ આ માટે પાત્ર છે. કૃપા કરીને સમયસર રસીકરણ કરાવો.",
     },
     "CAMPAIGN_GP_ANNOUNCEMENT": {
         "title": "ગ્રામ પંચાયત પશુ રસીકરણ ઝુંબેશ સૂચના",

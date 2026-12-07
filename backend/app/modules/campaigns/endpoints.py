@@ -14,6 +14,7 @@ from app.modules.campaigns.schemas import (
     CampaignCreate,
     CampaignCreationMetaResponse,
     CampaignDetailResponse,
+    CampaignEligibleAnimalsListResponse,
     CampaignMonitoringResponse,
     CampaignPendingVaccinationsResponse,
     CampaignRejectRequest,
@@ -115,6 +116,39 @@ async def get_campaign_monitoring(
 ) -> CampaignMonitoringResponse:
     service = CampaignService(db)
     return await service.get_campaign_monitoring(campaign_id, current_user, _extract_ip(request))
+
+
+@router.get(
+    "/{campaign_id}/eligible-animals",
+    response_model=CampaignEligibleAnimalsListResponse,
+    summary="Get paginated eligible animals list for a campaign with search and filters"
+)
+async def get_campaign_eligible_animals(
+    campaign_id: uuid.UUID,
+    search: Optional[str] = Query(None, description="Search by animal code, tag number, or farmer name/mobile"),
+    species_code: Optional[str] = Query(None, description="Filter by species code"),
+    status: Optional[str] = Query(None, description="Filter by status (ALL, VACCINATED, PENDING)"),
+    taluka_id: Optional[uuid.UUID] = Query(None, description="Filter by taluka"),
+    village_id: Optional[uuid.UUID] = Query(None, description="Filter by village"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    request: Request = None,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session)
+) -> CampaignEligibleAnimalsListResponse:
+    service = CampaignService(db)
+    return await service.get_eligible_animals(
+        campaign_id=campaign_id,
+        search=search,
+        species_code=species_code,
+        status_filter=status,
+        taluka_id=taluka_id,
+        village_id=village_id,
+        page=page,
+        page_size=page_size,
+        current_user=current_user,
+        client_ip=_extract_ip(request)
+    )
 
 
 

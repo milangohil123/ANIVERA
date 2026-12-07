@@ -32,6 +32,8 @@ from app.modules.campaigns.schemas import (
     CampaignCreate,
     CampaignCreationMetaResponse,
     CampaignDetailResponse,
+    CampaignEligibleAnimalItem,
+    CampaignEligibleAnimalsListResponse,
     CampaignMonitoringResponse,
     CampaignMonitoringVillageItem,
     CampaignPendingVaccinationsResponse,
@@ -44,11 +46,14 @@ from app.modules.campaigns.schemas import (
     CampaignVillageVerificationReviewRequest,
     CampaignVillageVerificationSubmitRequest,
     DistrictMetaItem,
+    GeographicDistributionItem,
     PendingAnimalItem,
     PendingFarmerGroup,
+    SpeciesDistributionItem,
     SpeciesItem,
     TalukaMetaItem,
     UserBrief,
+    VaccineStockDemandAnalysis,
     VillageMetaItem,
     VoCampaignAssignmentItem,
 )
@@ -1916,12 +1921,17 @@ class CampaignService:
         village_items: List[CampaignMonitoringVillageItem] = []
         tot_eligible = 0
         tot_vaccinated = 0
+        district_acc: Dict[uuid.UUID, Dict[str, Any]] = {}
+        taluka_acc: Dict[uuid.UUID, Dict[str, Any]] = {}
 
         for v_id in villages:
             v_obj = await self.db.get(Village, v_id)
             if not v_obj:
                 continue
             taluka = await self.db.get(Taluka, v_obj.taluka_id) if v_obj.taluka_id else None
+            district = await self.db.get(District, v_obj.district_id) if v_obj.district_id else (
+                await self.db.get(District, taluka.district_id) if (taluka and taluka.district_id) else None
+            )
 
             # Assigned VO
             vo_stmt = (
@@ -1981,6 +1991,42 @@ class CampaignService:
 
             tot_eligible += v_eligible
             tot_vaccinated += v_vax
+
+            # Accumulate district-level metrics
+            if district:
+                if district.id not in district_acc:
+                    district_acc[district.id] = {
+                        "unit_id": district.id,
+                        "code": district.code,
+                        "name_gu": district.name_gu or district.name_en or district.code,
+                        "name_en": district.name_en or district.code,
+                        "eligible_count": 0,
+                        "vaccinated_count": 0,
+                        "remaining_count": 0,
+                        "villages_count": 0,
+                    }
+                district_acc[district.id]["eligible_count"] += v_eligible
+                district_acc[district.id]["vaccinated_count"] += v_vax
+                district_acc[district.id]["remaining_count"] += v_rem
+                district_acc[district.id]["villages_count"] += 1
+
+            # Accumulate taluka-level metrics
+            if taluka:
+                if taluka.id not in taluka_acc:
+                    taluka_acc[taluka.id] = {
+                        "unit_id": taluka.id,
+                        "code": taluka.code,
+                        "name_gu": taluka.name_gu or taluka.name_en or taluka.code,
+                        "name_en": taluka.name_en or taluka.code,
+                        "eligible_count": 0,
+                        "vaccinated_count": 0,
+                        "remaining_count": 0,
+                        "villages_count": 0,
+                    }
+                taluka_acc[taluka.id]["eligible_count"] += v_eligible
+                taluka_acc[taluka.id]["vaccinated_count"] += v_vax
+                taluka_acc[taluka.id]["remaining_count"] += v_rem
+                taluka_acc[taluka.id]["villages_count"] += 1
 
             # Assigned FWs
             fw_stmt = (
@@ -2055,6 +2101,139 @@ class CampaignService:
             for f in v.assigned_fws:
                 staff_uids.add(f.user_id)
 
+        # Format District Distribution
+        district_distribution = [
+            GeographicDistributionItem(
+                unit_id=d["unit_id"],
+                code=d["code"],
+                name_gu=d["name_gu"],
+                name_en=d["name_en"],
+                level="DISTRICT",
+                eligible_count=d["eligible_count"],
+                vaccinated_count=d["vaccinated_count"],
+                remaining_count=d["remaining_count"],
+                completion_percentage=round((d["vaccinated_count"] / d["eligible_count"] * 100), 1) if d["eligible_count"] > 0 else 0.0,
+                total_villages_count=d["villages_count"]
+            )
+            for d in district_acc.values()
+        ]
+        district_distribution.sort(key=lambda x: x.name_gu)
+
+        # Format Taluka Distribution
+        taluka_distribution = [
+            GeographicDistributionItem(
+                unit_id=t["unit_id"],
+                code=t["code"],
+                name_gu=t["name_gu"],
+                name_en=t["name_en"],
+                level="TALUKA",
+                eligible_count=t["eligible_count"],
+                vaccinated_count=t["vaccinated_count"],
+                remaining_count=t["remaining_count"],
+                completion_percentage=round((t["vaccinated_count"] / t["eligible_count"] * 100), 1) if t["eligible_count"] > 0 else 0.0,
+                total_villages_count=t["villages_count"]
+            )
+            for t in taluka_acc.values()
+        ]
+        taluka_distribution.sort(key=lambda x: x.name_gu)
+
+        # Format Species Distribution Breakdown
+        species_dist: List[SpeciesDistributionItem] = []
+        if villages and target_species:
+            sp_stmt = (
+                select(Animal.species_code, func.count(Animal.id))
+                .where(
+                    Animal.village_id.in_(villages),
+                    Animal.status == "ACTIVE",
+                    Animal.species_code.in_(target_species)
+                )
+                .group_by(Animal.species_code)
+            )
+            sp_el_map = dict((await self.db.execute(sp_stmt)).all())
+
+            sp_vax_stmt = (
+                select(Animal.species_code, func.count(func.distinct(AnimalEvent.animal_id)))
+                .select_from(AnimalEvent)
+                .join(VaccinationDetail, AnimalEvent.event_id == VaccinationDetail.event_id)
+                .join(Animal, AnimalEvent.animal_id == Animal.id)
+                .where(
+                    AnimalEvent.village_id.in_(villages),
+                    AnimalEvent.event_type == "VACCINATION",
+                    (VaccinationDetail.campaign_id == campaign.id) |
+                    ((VaccinationDetail.campaign_id.is_(None)) & (AnimalEvent.event_date >= (campaign.start_date or date(2020, 1, 1))))
+                )
+                .group_by(Animal.species_code)
+            )
+            sp_vx_map = dict((await self.db.execute(sp_vax_stmt)).all())
+
+            species_gu_labels = {
+                "CATTLE": ("ગાય (Cow)", "Cow"),
+                "BUFFALO": ("ભેંસ (Buffalo)", "Buffalo"),
+                "GOAT": ("બકરી (Goat)", "Goat"),
+                "SHEEP": ("ઘેટાં (Sheep)", "Sheep"),
+                "HORSE": ("ઘોડો (Horse)", "Horse"),
+                "CAMEL": ("ઊંટ (Camel)", "Camel"),
+            }
+            for sc in target_species:
+                el = sp_el_map.get(sc, 0)
+                vx = sp_vx_map.get(sc, 0)
+                rm = max(0, el - vx)
+                pct = round((vx / el * 100), 1) if el > 0 else 0.0
+                gu_l, en_l = species_gu_labels.get(sc, (sc, sc))
+                species_dist.append(
+                    SpeciesDistributionItem(
+                        species_code=sc,
+                        species_name_gu=gu_l,
+                        species_name_en=en_l,
+                        eligible_count=el,
+                        vaccinated_count=vx,
+                        remaining_count=rm,
+                        completion_percentage=pct
+                    )
+                )
+
+        # Vaccine Demand & Stock Forecasting
+        from app.modules.inventory.models import VaccineProduct, VaccineStockLot
+        vprod_stmt = select(VaccineProduct).where(
+            or_(
+                VaccineProduct.programme_code == p_code,
+                VaccineProduct.code.ilike(f"%{p_code}%"),
+                VaccineProduct.name.ilike(f"%{p_code}%")
+            ),
+            VaccineProduct.active.is_(True)
+        )
+        matched_prods = (await self.db.execute(vprod_stmt)).scalars().all()
+        prod_ids = [p.id for p in matched_prods]
+        curr_stock = 0
+        if prod_ids:
+            lot_stmt = select(func.coalesce(func.sum(VaccineStockLot.quantity_on_hand), 0)).where(
+                VaccineStockLot.product_id.in_(prod_ids),
+                VaccineStockLot.status != "EXPIRED"
+            )
+            curr_stock = int((await self.db.execute(lot_stmt)).scalar() or 0)
+
+        required_doses = tot_eligible
+        shortage = max(0, required_doses - curr_stock)
+        is_sufficient = (curr_stock >= required_doses)
+        v_name = matched_prods[0].name if matched_prods else f"{p_code} રસી (Vaccine)"
+        v_code = matched_prods[0].code if matched_prods else p_code
+
+        if shortage > 0:
+            msg_gu = f"આ રસીકરણ અભિયાન માટે હજુ {shortage:,} ડોઝ રસીની ઘટ / જરૂરિયાત છે. (કુલ જરૂરી: {required_doses:,}, હાલનો સ્ટોક: {curr_stock:,})"
+        else:
+            msg_gu = f"આ રસીકરણ અભિયાન માટે પર્યાપ્ત સ્ટોક ઉપલબ્ધ છે. (કુલ જરૂરી: {required_doses:,}, હાલનો સ્ટોક: {curr_stock:,})"
+
+        vax_demand = VaccineStockDemandAnalysis(
+            disease_code=p_code,
+            vaccine_code=v_code,
+            vaccine_name=v_name,
+            required_doses=required_doses,
+            current_stock_doses=curr_stock,
+            shortage_doses=shortage,
+            is_sufficient=is_sufficient,
+            advisory_message_gu=msg_gu
+        )
+
         return CampaignMonitoringResponse(
             campaign_id=campaign.id,
             campaign_code=campaign.code,
@@ -2075,7 +2254,195 @@ class CampaignService:
             rejected_villages_count=rej_cnt,
             unassigned_villages_count=unassigned_cnt,
             assigned_staff_count=len(staff_uids),
-            villages=village_items
+            villages=village_items,
+            district_distribution=district_distribution,
+            taluka_distribution=taluka_distribution,
+            species_distribution=species_dist,
+            vaccine_demand=vax_demand
+        )
+
+    async def get_eligible_animals(
+        self,
+        campaign_id: uuid.UUID,
+        search: Optional[str] = None,
+        species_code: Optional[str] = None,
+        status_filter: Optional[str] = None,
+        taluka_id: Optional[uuid.UUID] = None,
+        village_id: Optional[uuid.UUID] = None,
+        page: int = 1,
+        page_size: int = 20,
+        current_user: Optional[User] = None,
+        client_ip: Optional[str] = None
+    ) -> CampaignEligibleAnimalsListResponse:
+        """Fetch all eligible animals for a campaign with search, filters and pagination."""
+        campaign = await self.repo.get_campaign_by_id(campaign_id)
+        if not campaign:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Campaign not found")
+
+        villages = await self.repo.get_campaign_villages(campaign.id)
+        if village_id:
+            villages = [v for v in villages if v == village_id]
+        if not villages:
+            return CampaignEligibleAnimalsListResponse(items=[], total_count=0, page=page, page_size=page_size)
+
+        prog_rows = await self.repo.get_campaign_programmes(campaign.id)
+        target_species = {p.species_code for p in prog_rows} or {"CATTLE", "BUFFALO"}
+        if species_code:
+            target_species = {species_code} if species_code in target_species else set()
+            if not target_species:
+                return CampaignEligibleAnimalsListResponse(items=[], total_count=0, page=page, page_size=page_size)
+
+        from app.modules.farmers.models import Farmer
+        from app.modules.animals.models import Animal, AnimalExternalIdentifier
+        from app.modules.vaccinations.models import AnimalEvent, VaccinationDetail
+
+        base_stmt = (
+            select(
+                Animal.id.label("animal_id"),
+                Animal.animal_code,
+                Animal.species_code,
+                Animal.sex,
+                Animal.age_months_estimate,
+                Animal.birth_date,
+                Animal.age_estimated_on,
+                Animal.village_id,
+                Farmer.id.label("farmer_id"),
+                Farmer.full_name.label("farmer_name"),
+                Farmer.mobile_e164.label("farmer_mobile"),
+                Village.name_gu.label("village_name_gu"),
+                Village.name_en.label("village_name_en"),
+                Taluka.id.label("taluka_id"),
+                Taluka.name_gu.label("taluka_name_gu"),
+                District.name_gu.label("district_name_gu"),
+            )
+            .join(Farmer, Animal.farmer_id == Farmer.id)
+            .join(Village, Animal.village_id == Village.id)
+            .outerjoin(Taluka, Village.taluka_id == Taluka.id)
+            .outerjoin(District, Village.district_id == District.id)
+            .where(
+                Animal.village_id.in_(villages),
+                Animal.status == "ACTIVE",
+                Animal.species_code.in_(target_species)
+            )
+        )
+
+        if taluka_id:
+            base_stmt = base_stmt.where(Village.taluka_id == taluka_id)
+
+        if search and search.strip():
+            q = f"%{search.strip().lower()}%"
+            base_stmt = base_stmt.where(
+                or_(
+                    func.lower(Animal.animal_code).like(q),
+                    func.lower(Farmer.full_name).like(q),
+                    func.lower(Farmer.mobile_e164).like(q),
+                    func.lower(Village.name_gu).like(q),
+                    func.lower(Village.name_en).like(q)
+                )
+            )
+
+        all_rows = (await self.db.execute(base_stmt.order_by(Farmer.full_name, Animal.animal_code))).all()
+
+        today = date.today()
+        min_age = getattr(campaign, "min_age_months", None)
+        max_age = getattr(campaign, "max_age_months", None)
+
+        age_filtered_rows = []
+        for r in all_rows:
+            is_eligible = True
+            calc_age = None
+            if min_age is not None or max_age is not None:
+                if r.birth_date:
+                    calc_age = (today.year - r.birth_date.year) * 12 + (today.month - r.birth_date.month)
+                    if today.day < r.birth_date.day:
+                        calc_age -= 1
+                elif r.age_months_estimate is not None:
+                    elapsed = (today.year - r.age_estimated_on.year) * 12 + (today.month - r.age_estimated_on.month) if r.age_estimated_on else 0
+                    calc_age = r.age_months_estimate + max(0, elapsed)
+                if calc_age is None or (min_age is not None and calc_age < min_age) or (max_age is not None and calc_age > max_age):
+                    is_eligible = False
+            if is_eligible:
+                age_filtered_rows.append((r, calc_age if (min_age is not None or max_age is not None) else (r.age_months_estimate or 0)))
+
+        if not age_filtered_rows:
+            return CampaignEligibleAnimalsListResponse(items=[], total_count=0, page=page, page_size=page_size)
+
+        animal_ids = [r[0].animal_id for r in age_filtered_rows]
+
+        tag_stmt = (
+            select(AnimalExternalIdentifier.animal_id, AnimalExternalIdentifier.identifier_value)
+            .where(
+                AnimalExternalIdentifier.animal_id.in_(animal_ids),
+                AnimalExternalIdentifier.identifier_type.in_(["TAG_NUMBER", "EAR_TAG", "RFID"])
+            )
+        )
+        tag_map = dict((await self.db.execute(tag_stmt)).all())
+
+        vax_stmt = (
+            select(AnimalEvent.animal_id, func.min(AnimalEvent.event_date))
+            .select_from(AnimalEvent)
+            .join(VaccinationDetail, AnimalEvent.event_id == VaccinationDetail.event_id)
+            .where(
+                AnimalEvent.animal_id.in_(animal_ids),
+                AnimalEvent.event_type == "VACCINATION",
+                (VaccinationDetail.campaign_id == campaign.id) |
+                ((VaccinationDetail.campaign_id.is_(None)) & (AnimalEvent.event_date >= (campaign.start_date or date(2020, 1, 1))))
+            )
+            .group_by(AnimalEvent.animal_id)
+        )
+        vax_map = dict((await self.db.execute(vax_stmt)).all())
+
+        species_gu_labels = {
+            "CATTLE": "ગાય (Cow)",
+            "BUFFALO": "ભેંસ (Buffalo)",
+            "GOAT": "બકરી (Goat)",
+            "SHEEP": "ઘેટાં (Sheep)",
+            "HORSE": "ઘોડો (Horse)",
+            "CAMEL": "ઊંટ (Camel)",
+        }
+
+        items = []
+        for r, computed_age in age_filtered_rows:
+            is_vax = r.animal_id in vax_map
+            vax_dt = vax_map.get(r.animal_id)
+
+            if status_filter == "VACCINATED" and not is_vax:
+                continue
+            if status_filter == "PENDING" and is_vax:
+                continue
+
+            tag_no = tag_map.get(r.animal_id)
+            items.append(
+                CampaignEligibleAnimalItem(
+                    animal_id=r.animal_id,
+                    animal_code=r.animal_code,
+                    tag_number=tag_no,
+                    species_code=r.species_code,
+                    species_name_gu=species_gu_labels.get(r.species_code, r.species_code),
+                    sex=r.sex,
+                    age_months=computed_age if computed_age is not None else r.age_months_estimate,
+                    farmer_id=r.farmer_id,
+                    farmer_name=r.farmer_name,
+                    farmer_mobile=r.farmer_mobile,
+                    village_id=r.village_id,
+                    village_name_gu=r.village_name_gu or r.village_name_en,
+                    taluka_name_gu=r.taluka_name_gu,
+                    district_name_gu=r.district_name_gu,
+                    is_vaccinated=is_vax,
+                    vaccinated_date=vax_dt
+                )
+            )
+
+        total_count = len(items)
+        start_idx = (page - 1) * page_size
+        end_idx = start_idx + page_size
+        paged_items = items[start_idx:end_idx]
+
+        return CampaignEligibleAnimalsListResponse(
+            items=paged_items,
+            total_count=total_count,
+            page=page,
+            page_size=page_size
         )
 
     async def assign_workers_bulk(
