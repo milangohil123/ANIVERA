@@ -666,8 +666,17 @@ export const WebSidebarLayout: React.FC<WebSidebarLayoutProps> = ({
         </header>
 
         {/* Scrollable Viewport with #F1F5FC Application Canvas - Full Width */}
-        <main className="flex-1 overflow-y-auto p-4 sm:p-5 lg:p-6 pb-20 md:pb-6 bg-[#F1F5FC] animate-fade-in w-full">
-          <Outlet />
+        <main className="flex-1 overflow-y-auto p-4 sm:p-5 lg:p-6 pb-20 md:pb-6 bg-[#F1F5FC] w-full">
+          <React.Suspense
+            fallback={
+              <div className="py-16 flex flex-col items-center justify-center text-xs text-slate-500 gap-2">
+                <div className="w-6 h-6 rounded-full border-2 border-[#176B5B] border-t-transparent animate-spin" />
+                <span>પેજ લોડ થઈ રહ્યું છે...</span>
+              </div>
+            }
+          >
+            <Outlet />
+          </React.Suspense>
         </main>
 
         {/* 4. Mobile Bottom Navigation Bar (ONLY shown on mobile screens < md, notifications excluded) */}

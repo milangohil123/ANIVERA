@@ -7,6 +7,7 @@ import { StatusChip } from '../../components/common/StatusChip';
 import { useAuth } from '../../context/AuthContext';
 import { GoogleMapViewer, type MapLayerMode } from '../../components/maps/GoogleMapViewer';
 import { GujaratStateMap } from '../../components/maps/GujaratStateMap';
+import { MapAnimalPopulationPanel } from '../../components/maps/MapAnimalPopulationPanel';
 import { adminService } from '../../services/adminService';
 import { masterService, type DiseaseItem, type VaccineItem } from '../../services/masterService';
 import {
@@ -22,11 +23,9 @@ import {
   Syringe,
   Activity,
   Clock,
-  Megaphone,
   PawPrint,
   ShieldAlert,
   Search,
-  Filter,
 } from 'lucide-react';
 
 type GisTabMode = 'ADMIN_BOUNDARIES' | 'TELEMETRY' | 'TABLE';
@@ -84,6 +83,7 @@ export const DahoMapsView: React.FC = () => {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const isInitialLoadDoneRef = useRef(false);
+  const villageReqIdRef = useRef(0);
 
   const loadLayers = useCallback(async (isSilent = false) => {
     if (!token) return;
@@ -100,7 +100,9 @@ export const DahoMapsView: React.FC = () => {
         mapService.getLayers(apiBaseUrl, token),
         masterService.listDiseases(apiBaseUrl, true).catch(() => []),
         masterService.listVaccines(apiBaseUrl).catch(() => []),
-        adminService.getDistrictTalukasGeoJson(apiBaseUrl).catch(() => null),
+        activeDistrictId
+          ? adminService.getDistrictTalukasGeoJson(apiBaseUrl, activeDistrictId).catch(() => null)
+          : Promise.resolve(null),
       ]);
       setLayerData(data);
       setMasterDiseases(diseases);
@@ -113,20 +115,37 @@ export const DahoMapsView: React.FC = () => {
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  }, [apiBaseUrl, token]);
+  }, [apiBaseUrl, token, activeDistrictId]);
 
   useEffect(() => {
     loadLayers(false);
-  }, [apiBaseUrl]);
+  }, [loadLayers]);
+
+  // Reset taluka/village selection cleanly when active district changes
+  useEffect(() => {
+    setSelectedTalukaId(undefined);
+    setSelectedTalukaProps(null);
+    setSelectedVillageProps(null);
+    setVillagesGeoJson(null);
+    setTalukaGisData(null);
+  }, [activeDistrictId]);
 
   // Load Taluka GIS Analytics and Village GeoJSON when Taluka changes
   useEffect(() => {
-    if (!selectedTalukaId) return;
+    if (!selectedTalukaId) {
+      setVillagesGeoJson(null);
+      setTalukaGisData(null);
+      return;
+    }
+    const reqId = ++villageReqIdRef.current;
     let isMounted = true;
+    setSelectedVillageProps(null);
+    setVillagesGeoJson(null);
+    setTalukaGisData(null);
     setIsLoadingSubLayer(true);
 
     Promise.all([
-      adminService.getTalukaVillagesGeoJson(apiBaseUrl, selectedTalukaId).catch(() => null),
+      adminService.getTalukaVillagesGeoJson(apiBaseUrl, selectedTalukaId, activeDistrictId).catch(() => null),
       adminService.getTahoGisAnalytics(apiBaseUrl, {
         taluka_id: selectedTalukaId,
         layer_mode: layerMode,
@@ -136,7 +155,7 @@ export const DahoMapsView: React.FC = () => {
         coverage_range: coverageRange || undefined,
       }).catch(() => null),
     ]).then(([vGeo, gisRes]) => {
-      if (isMounted) {
+      if (isMounted && villageReqIdRef.current === reqId) {
         if (vGeo) setVillagesGeoJson(vGeo);
         if (gisRes) setTalukaGisData(gisRes);
         setIsLoadingSubLayer(false);
@@ -146,7 +165,7 @@ export const DahoMapsView: React.FC = () => {
     return () => {
       isMounted = false;
     };
-  }, [selectedTalukaId, layerMode, selectedDisease, selectedVaccine, selectedSpecies, coverageRange, apiBaseUrl]);
+  }, [selectedTalukaId, activeDistrictId, layerMode, selectedDisease, selectedVaccine, selectedSpecies, coverageRange, apiBaseUrl]);
 
   const handleResetFilters = () => {
     setSelectedDisease('');
@@ -198,14 +217,15 @@ export const DahoMapsView: React.FC = () => {
     const talukaMetrics = new Map<string, { totalTarget: number; totalVax: number; diseaseCount: number }>();
     if (mappedVillages.length > 0) {
       mappedVillages.forEach((v: any) => {
-        const tId = v.taluka_id ? String(v.taluka_id) : '';
-        const tName = (v.taluka_name || '').toLowerCase();
-        const vax = vaccinationLayer[v.id];
-        const dis = surveillanceLayer[v.id];
+        const tId = v.talukaId || v.taluka_id ? String(v.talukaId || v.taluka_id) : '';
+        const tName = (v.talukaNameGu || v.taluka_name || '').toLowerCase();
+        const vKey = v.villageId || v.id;
+        const vax = vaccinationLayer[vKey];
+        const dis = surveillanceLayer[vKey];
 
-        const target = Number(vax?.targetCount ?? vax?.total_animals ?? 0);
-        const vaccinated = Number(vax?.vaccinatedCount ?? vax?.vaccinated_animals ?? 0);
-        const cases = Number(dis?.caseCount ?? dis?.active_alerts ?? 0);
+        const target = Number(vax?.totalRegisteredAnimals ?? 0);
+        const vaccinated = Number(vax?.totalVaccinatedCount ?? 0);
+        const cases = Number((dis?.confirmedCount ?? 0) + (dis?.suspectedCount ?? 0));
 
         [tId, tName].filter(Boolean).forEach((key) => {
           const curr = talukaMetrics.get(key) || { totalTarget: 0, totalVax: 0, diseaseCount: 0 };
@@ -270,9 +290,13 @@ export const DahoMapsView: React.FC = () => {
       const sItem = surveillanceLayer[vId];
       const vItem = vaccinationLayer[vId];
 
-      const coveragePct = Number(m?.coverage_pct ?? vItem?.coveragePct ?? p.coverage_pct ?? 0);
-      const hasDisease = Boolean(m?.has_active_disease || (m?.disease_count ?? 0) > 0 || (sItem?.caseCount ?? 0) > 0 || p.disease_alert);
-      const pendingCount = Number(m?.pending_count ?? vItem?.pendingCount ?? Math.max(0, (p.total_animals || 0) - (p.vaccinated_animals || 0)));
+      const vaxTarget = Number(vItem?.totalRegisteredAnimals ?? p.total_animals ?? 0);
+      const vaxDone = Number(vItem?.totalVaccinatedCount ?? p.vaccinated_animals ?? 0);
+      const disCases = Number((sItem?.confirmedCount ?? 0) + (sItem?.suspectedCount ?? 0));
+
+      const coveragePct = Number(m?.coverage_pct ?? vItem?.coveragePercentage ?? p.coverage_pct ?? 0);
+      const hasDisease = Boolean(m?.has_active_disease || (m?.disease_count ?? 0) > 0 || disCases > 0 || p.disease_alert);
+      const pendingCount = Number(m?.pending_count ?? vItem?.pendingVaccinations ?? Math.max(0, vaxTarget - vaxDone));
 
       let color = m?.fill_color || getEntityColor(coveragePct, hasDisease, pendingCount);
       if (hasDisease && (layerMode === 'disease' || layerMode === 'risk')) {
@@ -290,9 +314,9 @@ export const DahoMapsView: React.FC = () => {
           coverage_pct: coveragePct,
           disease_alert: hasDisease,
           pending_count: pendingCount,
-          animal_count: m?.total_animals ?? vItem?.targetCount ?? p.total_animals ?? 0,
-          vaccinated_count: m?.vaccinated_animals ?? vItem?.vaccinatedCount ?? p.vaccinated_animals ?? 0,
-          disease_count: m?.disease_count ?? sItem?.caseCount ?? 0,
+          animal_count: m?.total_animals ?? vaxTarget,
+          vaccinated_count: m?.vaccinated_animals ?? vaxDone,
+          disease_count: m?.disease_count ?? disCases,
         },
       };
     });
@@ -334,6 +358,31 @@ export const DahoMapsView: React.FC = () => {
       { color: '#EF4444', label: 'ઓછું કવરેજ < ૫૦% (Low Coverage / Urgent)' },
     ];
   }, [layerMode]);
+
+  const handleTalukaSelect = useCallback((tp: any) => {
+    const nextTid = tp?.taluka_id;
+    setSelectedTalukaId(nextTid);
+    setSelectedTalukaProps(tp);
+    setSelectedVillageProps(null);
+  }, []);
+
+  const handleVillageSelect = useCallback((vp: any) => {
+    setSelectedVillageProps(vp);
+  }, []);
+
+  const handleViewLevelChange = useCallback((
+    level: 'DISTRICT' | 'TALUKA' | 'VILLAGE',
+    ctx?: { districtId?: string; talukaId?: string; talukaProps?: any }
+  ) => {
+    setViewLevel(level);
+    if (ctx?.talukaProps && String(ctx.talukaProps.taluka_id || '').toLowerCase() !== String(selectedTalukaId || '').toLowerCase()) {
+      setSelectedTalukaId(ctx.talukaProps.taluka_id);
+      setSelectedTalukaProps(ctx.talukaProps);
+      setSelectedVillageProps(null);
+    } else if (level === 'TALUKA') {
+      setSelectedVillageProps(null);
+    }
+  }, [selectedTalukaId]);
 
   return (
     <div className="space-y-4 max-w-7xl mx-auto pb-10 animate-fade-in font-body text-slate-800">
@@ -602,17 +651,14 @@ export const DahoMapsView: React.FC = () => {
 
               <GujaratStateMap
                 viewLevel={viewLevel}
-                onViewLevelChange={setViewLevel}
+                onViewLevelChange={handleViewLevelChange}
                 selectedDistrictId={activeDistrictId}
                 selectedTalukaId={selectedTalukaId}
                 selectedTalukaProps={selectedTalukaProps}
-                onTalukaSelect={(tp) => {
-                  setSelectedTalukaId(tp?.taluka_id);
-                  setSelectedTalukaProps(tp);
-                }}
+                onTalukaSelect={handleTalukaSelect}
                 selectedVillageId={selectedVillageProps?.village_id}
                 selectedVillageProps={selectedVillageProps}
-                onVillageSelect={(vp) => setSelectedVillageProps(vp)}
+                onVillageSelect={handleVillageSelect}
                 talukasGeoJson={enrichedTalukasGeoJson}
                 villagesGeoJson={enrichedVillagesGeoJson}
                 isLoadingSubLayer={isLoadingSubLayer}
@@ -680,6 +726,20 @@ export const DahoMapsView: React.FC = () => {
                     </span>
                   </div>
                 </div>
+
+                <MapAnimalPopulationPanel
+                  districtId={activeDistrictId}
+                  talukaId={selectedVillageProps?.taluka_id || selectedTalukaId}
+                  villageId={selectedVillageProps?.village_id}
+                  locationLabel={
+                    selectedVillageProps
+                      ? selectedVillageProps.name_gu || selectedVillageProps.name_en
+                      : selectedTalukaProps
+                      ? selectedTalukaProps.name_gu || selectedTalukaProps.name_en
+                      : currentDistrictNameGu
+                  }
+                  defaultExpanded={Boolean(selectedTalukaId || selectedVillageProps)}
+                />
 
                 {selectedVillageProps && (
                   <Button

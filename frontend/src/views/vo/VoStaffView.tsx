@@ -1,7 +1,6 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { Button } from '../../components/common/Button';
 import { DataTable, type Column } from '../../components/common/DataTable';
-import { StatusChip } from '../../components/common/StatusChip';
 import { Modal } from '../../components/common/Modal';
 import { StateView } from '../../components/common/StateView';
 import { KpiCard } from '../../components/common/KpiCard';
@@ -12,22 +11,18 @@ import {
   Users,
   Search,
   RotateCcw,
-  Phone,
   MapPin,
   CheckCircle2,
-  Clock,
   Radio,
   ChevronRight,
-  ShieldCheck,
   Briefcase,
   AlertCircle,
-  Sparkles,
 } from 'lucide-react';
 
 export const VoStaffView: React.FC = () => {
   const { apiBaseUrl } = useAuth();
   const [liveFws, setLiveFws] = useState<LiveFieldWorkerItem[]>([]);
-  const [fieldWorkerAccounts, setFieldWorkerAccounts] = useState<any[]>([]);
+  const [, setFieldWorkerAccounts] = useState<any[]>([]);
   const [complaintGroups, setComplaintGroups] = useState<ComplaintGroupResponse[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');

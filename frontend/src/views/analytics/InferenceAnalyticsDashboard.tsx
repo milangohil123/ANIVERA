@@ -1,9 +1,5 @@
 import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { useTranslation } from '../../i18n';
-import { Card } from '../../components/common/Card';
-import { Button } from '../../components/common/Button';
-import { StatusChip } from '../../components/common/StatusChip';
 import {
   LinearAreaChart,
   LinearBarChart,
@@ -27,13 +23,9 @@ import {
   MapPin,
   TrendingUp,
   ShieldAlert,
-  CheckCircle2,
   AlertTriangle,
   PawPrint,
   Clock,
-  ArrowUpRight,
-  PieChart,
-  BarChart2,
   Building,
   Info,
 } from 'lucide-react';
@@ -41,8 +33,7 @@ import {
 type AnalyticsTab = 'VACCINATION' | 'DISEASE';
 
 export const InferenceAnalyticsDashboard: React.FC = () => {
-  const { apiBaseUrl, session, role, selectedDistrict, assignedDistricts } = useAuth();
-  const { t } = useTranslation();
+  const { apiBaseUrl, session, role } = useAuth();
   const token = session?.accessToken || '';
 
   const [activeTab, setActiveTab] = useState<AnalyticsTab>('VACCINATION');

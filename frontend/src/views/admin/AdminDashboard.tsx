@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useTranslation } from '../../i18n';
@@ -9,6 +9,7 @@ import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
 import { StatusChip } from '../../components/common/StatusChip';
 import { GujaratStateMap } from '../../components/maps/GujaratStateMap';
+import { MapAnimalPopulationPanel } from '../../components/maps/MapAnimalPopulationPanel';
 import {
   ArrowRight,
   Database,
@@ -208,6 +209,7 @@ export const AdminDashboard: React.FC = () => {
   const [talukasGeoJson, setTalukasGeoJson] = useState<any | null>(null);
   const [villagesGeoJson, setVillagesGeoJson] = useState<any | null>(null);
   const [isLoadingSubLayer, setIsLoadingSubLayer] = useState<boolean>(false);
+  const mapReqIdRef = useRef<number>(0);
   const [districtFilter, setDistrictFilter] = useState<'ALL' | 'ASSIGNED' | 'UNASSIGNED'>('ALL');
   const [chartsData, setChartsData] = useState<SuperAdminChartsData | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -363,16 +365,22 @@ export const AdminDashboard: React.FC = () => {
         vaccination_coverage_pct: 0,
       };
     }
+    const reqId = ++mapReqIdRef.current;
     setSelectedDistrict(distObj);
     setSelectedTaluka(null);
     setSelectedVillage(null);
     setVillagesGeoJson(null);
     setMapViewLevel('TALUKA');
 
+    const targetDid = distObj?.district_id;
+    const targetDidNorm = targetDid ? String(targetDid).toLowerCase() : null;
     try {
-      if (!talukasGeoJson || talukasGeoJson.features?.length < 50) {
-        const tGeo = await adminService.getDistrictTalukasGeoJson(apiBaseUrl);
-        setTalukasGeoJson(tGeo);
+      const hasDistTalukas = targetDidNorm
+        ? Boolean(talukasGeoJson?.features?.some((f: any) => String(f.properties?.district_id || '').toLowerCase() === targetDidNorm))
+        : Boolean(talukasGeoJson?.features?.length && talukasGeoJson.features.length >= 50);
+      if (!talukasGeoJson || !hasDistTalukas) {
+        const tGeo = await adminService.getDistrictTalukasGeoJson(apiBaseUrl, targetDid);
+        if (mapReqIdRef.current === reqId) setTalukasGeoJson(tGeo);
       }
     } catch (e) {
       console.warn('Dashboard talukas fetch note:', e);
@@ -380,27 +388,30 @@ export const AdminDashboard: React.FC = () => {
   };
 
   const handleMapTalukaSelect = async (talukaProps: any) => {
+    const reqId = ++mapReqIdRef.current;
     setSelectedTaluka(talukaProps);
     setSelectedVillage(null);
-    if (talukaProps.district_id && overview?.districts) {
+    setVillagesGeoJson(null);
+    if (talukaProps?.district_id && overview?.districts) {
+      const targetDidNorm = String(talukaProps.district_id).toLowerCase();
       const parentD = overview.districts.find(
         (d: any) =>
-          d.district_id === talukaProps.district_id ||
+          String(d.district_id || '').toLowerCase() === targetDidNorm ||
           d.name_en?.toLowerCase() === (talukaProps.district_name || '').toLowerCase()
       );
       if (parentD) {
         setSelectedDistrict(parentD);
       }
     }
-    if (talukaProps.taluka_id) {
+    if (talukaProps?.taluka_id) {
       setIsLoadingSubLayer(true);
       try {
-        const vGeo = await adminService.getTalukaVillagesGeoJson(apiBaseUrl, talukaProps.taluka_id);
-        setVillagesGeoJson(vGeo);
+        const vGeo = await adminService.getTalukaVillagesGeoJson(apiBaseUrl, talukaProps.taluka_id, talukaProps.district_id);
+        if (mapReqIdRef.current === reqId) setVillagesGeoJson(vGeo);
       } catch (e) {
         console.warn('Dashboard villages fetch note:', e);
       } finally {
-        setIsLoadingSubLayer(false);
+        if (mapReqIdRef.current === reqId) setIsLoadingSubLayer(false);
       }
     }
   };
@@ -409,53 +420,90 @@ export const AdminDashboard: React.FC = () => {
     setSelectedVillage(villageProps);
   };
 
-  const handleMapViewLevelChange = async (level: 'DISTRICT' | 'TALUKA' | 'VILLAGE') => {
+  const handleMapViewLevelChange = async (
+    level: 'DISTRICT' | 'TALUKA' | 'VILLAGE',
+    ctx?: { districtId?: string; talukaId?: string; talukaProps?: any }
+  ) => {
     setMapViewLevel(level);
+    const activeDistId = ctx?.districtId || ctx?.talukaProps?.district_id || selectedDistrict?.district_id;
+    const activeDistNorm = activeDistId ? String(activeDistId).toLowerCase() : null;
+
     if (level === 'TALUKA') {
-      if (!talukasGeoJson || talukasGeoJson.features?.length < 50) {
+      const hasDistTalukas = activeDistNorm
+        ? Boolean(talukasGeoJson?.features?.some((f: any) => String(f.properties?.district_id || '').toLowerCase() === activeDistNorm))
+        : Boolean(talukasGeoJson?.features?.length && talukasGeoJson.features.length >= 50);
+      if (!talukasGeoJson || !hasDistTalukas) {
+        const reqId = ++mapReqIdRef.current;
         setIsLoadingSubLayer(true);
         try {
-          const tGeo = await adminService.getDistrictTalukasGeoJson(apiBaseUrl);
-          setTalukasGeoJson(tGeo);
+          const tGeo = await adminService.getDistrictTalukasGeoJson(apiBaseUrl, activeDistId);
+          if (mapReqIdRef.current === reqId) setTalukasGeoJson(tGeo);
         } catch (e) {
           console.warn('Dashboard talukas fetch note:', e);
         } finally {
-          setIsLoadingSubLayer(false);
+          if (mapReqIdRef.current === reqId) setIsLoadingSubLayer(false);
         }
       }
+      return;
     }
+
     if (level === 'VILLAGE') {
-      if (selectedTaluka?.taluka_id) {
-        setIsLoadingSubLayer(true);
-        try {
-          const vGeo = await adminService.getTalukaVillagesGeoJson(apiBaseUrl, selectedTaluka.taluka_id);
-          setVillagesGeoJson(vGeo);
-        } catch (e) {
-          console.warn(e);
-        } finally {
-          setIsLoadingSubLayer(false);
+      const targetTalukaProps = ctx?.talukaProps || selectedTaluka;
+      const targetTalukaId = ctx?.talukaId || targetTalukaProps?.taluka_id;
+      if (ctx?.talukaProps && String(ctx.talukaProps.taluka_id || '').toLowerCase() !== String(selectedTaluka?.taluka_id || '').toLowerCase()) {
+        setSelectedTaluka(ctx.talukaProps);
+        setSelectedVillage(null);
+      }
+
+      if (targetTalukaId) {
+        const targetTidNorm = String(targetTalukaId).toLowerCase();
+        const alreadyLoaded = Boolean(
+          villagesGeoJson?.features?.length &&
+          villagesGeoJson.features.every((f: any) => {
+            const fTid = String(f.properties?.taluka_id || '').toLowerCase();
+            const fDid = String(f.properties?.district_id || '').toLowerCase();
+            if (fTid !== targetTidNorm) return false;
+            if (activeDistNorm && fDid && fDid !== activeDistNorm) return false;
+            return true;
+          })
+        );
+        if (!alreadyLoaded) {
+          const reqId = ++mapReqIdRef.current;
+          setVillagesGeoJson(null);
+          setIsLoadingSubLayer(true);
+          try {
+            const vGeo = await adminService.getTalukaVillagesGeoJson(apiBaseUrl, targetTalukaId, activeDistId);
+            if (mapReqIdRef.current === reqId) setVillagesGeoJson(vGeo);
+          } catch (e) {
+            console.warn(e);
+          } finally {
+            if (mapReqIdRef.current === reqId) setIsLoadingSubLayer(false);
+          }
         }
-      } else if (selectedDistrict?.district_id) {
+      } else if (activeDistId && activeDistNorm) {
+        const reqId = ++mapReqIdRef.current;
         setIsLoadingSubLayer(true);
         try {
           let tGeo = talukasGeoJson;
-          if (!tGeo || tGeo.features?.length < 10) {
-            tGeo = await adminService.getDistrictTalukasGeoJson(apiBaseUrl);
+          if (!tGeo || !tGeo.features?.some((f: any) => String(f.properties?.district_id || '').toLowerCase() === activeDistNorm)) {
+            tGeo = await adminService.getDistrictTalukasGeoJson(apiBaseUrl, activeDistId);
+            if (mapReqIdRef.current !== reqId) return;
             setTalukasGeoJson(tGeo);
           }
           const distTalukas = tGeo?.features?.filter(
-            (f: any) => f.properties?.district_id === selectedDistrict.district_id
+            (f: any) => String(f.properties?.district_id || '').toLowerCase() === activeDistNorm
           );
           const firstTaluka = distTalukas && distTalukas.length > 0 ? distTalukas[0].properties : null;
           if (firstTaluka?.taluka_id) {
             setSelectedTaluka(firstTaluka);
-            const vGeo = await adminService.getTalukaVillagesGeoJson(apiBaseUrl, firstTaluka.taluka_id);
-            setVillagesGeoJson(vGeo);
+            setSelectedVillage(null);
+            const vGeo = await adminService.getTalukaVillagesGeoJson(apiBaseUrl, firstTaluka.taluka_id, activeDistId);
+            if (mapReqIdRef.current === reqId) setVillagesGeoJson(vGeo);
           }
         } catch (e) {
           console.warn('Dashboard villages fetch note:', e);
         } finally {
-          setIsLoadingSubLayer(false);
+          if (mapReqIdRef.current === reqId) setIsLoadingSubLayer(false);
         }
       }
     }
@@ -1109,6 +1157,14 @@ export const AdminDashboard: React.FC = () => {
                       </div>
                     </div>
 
+                    <MapAnimalPopulationPanel
+                      districtId={selectedDistrict?.district_id || selectedVillage.district_id}
+                      talukaId={selectedTaluka?.taluka_id || selectedVillage.taluka_id}
+                      villageId={selectedVillage.village_id}
+                      locationLabel={selectedVillage.name_gu || selectedVillage.name_en}
+                      defaultExpanded={true}
+                    />
+
                     <div className="pt-2 space-y-1.5">
                       <Button
                         variant="outline"
@@ -1189,16 +1245,24 @@ export const AdminDashboard: React.FC = () => {
                       </div>
                     </div>
 
+                    <MapAnimalPopulationPanel
+                      districtId={selectedDistrict?.district_id || selectedTaluka.district_id}
+                      talukaId={selectedTaluka.taluka_id}
+                      locationLabel={selectedTaluka.name_gu || selectedTaluka.name_en}
+                      defaultExpanded={true}
+                    />
+
                     <div className="pt-2 space-y-1.5">
                       <Button
                         variant="primary"
                         size="sm"
                         className="w-full justify-center"
                         onClick={() => {
-                          setMapViewLevel('VILLAGE');
-                          if (!villagesGeoJson && selectedTaluka.taluka_id) {
-                            handleMapTalukaSelect(selectedTaluka);
-                          }
+                          handleMapViewLevelChange('VILLAGE', {
+                            districtId: selectedDistrict?.district_id || selectedTaluka.district_id,
+                            talukaId: selectedTaluka.taluka_id,
+                            talukaProps: selectedTaluka,
+                          });
                         }}
                         leftIcon={<Layers className="w-3.5 h-3.5" />}
                       >
@@ -1318,6 +1382,12 @@ export const AdminDashboard: React.FC = () => {
                             <p className="text-base font-bold text-[#0F172A] font-heading">{formatNumber(selectedDistrict.village_count || 0)}</p>
                           </div>
                         </div>
+
+                        <MapAnimalPopulationPanel
+                          districtId={selectedDistrict.district_id}
+                          locationLabel={localizeDistrict(selectedDistrict)}
+                          defaultExpanded={false}
+                        />
 
                         {/* Unimported Hierarchy Advisory Banner */}
                         {selectedDistrict.taluka_count === 0 && (

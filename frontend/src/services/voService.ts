@@ -10,6 +10,7 @@
  */
 import { authService } from './authService';
 import { apiCache } from '../utils/apiCache';
+import { invalidateCacheForMutation } from '../lib/queryClient';
 
 async function authFetch(apiBaseUrl: string, path: string, options: RequestInit = {}): Promise<Response> {
   const method = (options.method || 'GET').toUpperCase();
@@ -40,7 +41,7 @@ async function authFetch(apiBaseUrl: string, path: string, options: RequestInit 
   }
 
   if (isMutation && res.ok) {
-    apiCache.invalidate();
+    invalidateCacheForMutation(path);
   }
 
   return res;

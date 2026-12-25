@@ -10,22 +10,14 @@ import {
   Activity,
   AlertTriangle,
   ShieldAlert,
-  Search,
   RotateCcw,
-  Calendar,
-  Layers,
   CheckCircle2,
   Clock,
-  ArrowRight,
   UserCheck,
-  Stethoscope,
   ShieldCheck,
   X,
-  FileText,
   AlertCircle,
   Camera,
-  MapPin,
-  Send,
   ChevronRight,
 } from 'lucide-react';
 
@@ -40,8 +32,8 @@ export const TahoSurveillanceView: React.FC = () => {
   const [clusters, setClusters] = useState<any[]>([]);
   const [hierarchy, setHierarchy] = useState<any | null>(null);
   const [selectedVillageId, setSelectedVillageId] = useState<string>('');
-  const [diseaseFilter, setDiseaseFilter] = useState<string>('');
-  const [statusFilter, setStatusFilter] = useState<string>('');
+  const diseaseFilter = '';
+  const statusFilter = '';
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
   // Health Cases & Assignment data
@@ -53,9 +45,8 @@ export const TahoSurveillanceView: React.FC = () => {
 
   // Modals
   const [selectedCaseForAssign, setSelectedCaseForAssign] = useState<FarmerReportItem | null>(null);
-  const [assignRole, setAssignRole] = useState<'VO' | 'FW' | 'BOTH'>('BOTH');
   const [selectedVoId, setSelectedVoId] = useState<string>('');
-  const [selectedFwId, setSelectedFwId] = useState<string>('');
+  const [, setSelectedFwId] = useState<string>('');
   const [assignPriority, setAssignPriority] = useState<'NORMAL' | 'URGENT' | 'EMERGENCY'>('URGENT');
   const [assignInstructions, setAssignInstructions] = useState<string>('');
   const [plannedVisitDate, setPlannedVisitDate] = useState<string>(

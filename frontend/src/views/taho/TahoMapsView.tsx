@@ -1,8 +1,10 @@
-import React, { useEffect, useState, useMemo, useRef } from 'react';
+import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { adminService } from '../../services/adminService';
 import { GujaratStateMap } from '../../components/maps/GujaratStateMap';
+import { MapAnimalPopulationPanel } from '../../components/maps/MapAnimalPopulationPanel';
+import { AnimalSpeciesIcon } from '../../components/common/AnimalSpeciesIcon';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
 import { StatusChip } from '../../components/common/StatusChip';
@@ -10,8 +12,6 @@ import { transliterateToGujarati } from '../../utils/transliterateGujarati';
 import {
   MapPin,
   Search,
-  Filter,
-  Users,
   PawPrint,
   Syringe,
   Activity,
@@ -19,8 +19,6 @@ import {
   RotateCcw,
   AlertTriangle,
   Phone,
-  Calendar,
-  X,
   CheckCircle2,
   Clock,
   Megaphone,
@@ -28,9 +26,6 @@ import {
   ChevronRight,
   TrendingUp,
   BarChart3,
-  Sparkles,
-  PieChart,
-  Eye,
   SlidersHorizontal,
 } from 'lucide-react';
 
@@ -39,7 +34,7 @@ export type LayerMode = 'coverage' | 'disease' | 'pending' | 'campaign' | 'popul
 export const TahoMapsView: React.FC = () => {
   const [searchParams] = useSearchParams();
   const urlVillageId = searchParams.get('village_id');
-  const { apiBaseUrl, profile, selectedTalukaId } = useAuth();
+  const { apiBaseUrl, selectedTalukaId } = useAuth();
 
   // Core Data States
   const [overview, setOverview] = useState<any | null>(null);
@@ -52,7 +47,6 @@ export const TahoMapsView: React.FC = () => {
   // Loading & Error States
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isAnalyticsLoading, setIsAnalyticsLoading] = useState<boolean>(false);
-  const [isFiltering, setIsFiltering] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'map' | 'charts'>('map');
   const [activeDrawerTab, setActiveDrawerTab] = useState<'info' | 'vax' | 'disease' | 'campaign' | 'staff'>('info');
@@ -73,26 +67,36 @@ export const TahoMapsView: React.FC = () => {
   const [coverageRange, setCoverageRange] = useState<string>('');
 
   // 1. Initial Load of Taluka Hierarchy and Base GeoJSON
+  const tahoLoadReqRef = useRef<number>(0);
+  const tahoGisReqRef = useRef<number>(0);
+
   const loadInitialData = async () => {
+    const reqId = ++tahoLoadReqRef.current;
     setIsLoading(true);
     setError(null);
+    setBaseVillagesGeoJson(null);
+    setSelectedVillage(null);
+    setVillageAnalytics(null);
     try {
       const [ov, hier] = await Promise.all([
         adminService.getTahoOverview(apiBaseUrl, selectedTalukaId || undefined),
         adminService.getTahoHierarchy(apiBaseUrl, selectedTalukaId || undefined).catch(() => null),
       ]);
+      if (tahoLoadReqRef.current !== reqId) return;
       setOverview(ov);
       setHierarchy(hier);
 
       if (ov?.taluka_id) {
-        const vGeo = await adminService.getTalukaVillagesGeoJson(apiBaseUrl, ov.taluka_id).catch(() => null);
+        const vGeo = await adminService.getTalukaVillagesGeoJson(apiBaseUrl, ov.taluka_id, ov.district_id).catch(() => null);
+        if (tahoLoadReqRef.current !== reqId) return;
         setBaseVillagesGeoJson(vGeo);
       }
     } catch (err: any) {
+      if (tahoLoadReqRef.current !== reqId) return;
       console.warn('Initial load error:', err);
       setError(err?.message || 'તાલુકા નકશા ડેટા લોડ કરવામાં નિષ્ફળ.');
     } finally {
-      setIsLoading(false);
+      if (tahoLoadReqRef.current === reqId) setIsLoading(false);
     }
   };
 
@@ -104,7 +108,7 @@ export const TahoMapsView: React.FC = () => {
   const fetchGisAnalytics = async () => {
     const activeTalukaId = selectedTalukaId || overview?.taluka_id;
     if (!activeTalukaId) return;
-    setIsFiltering(true);
+    const reqId = ++tahoGisReqRef.current;
 
     // Calculate dates based on dateRangeOption
     let start_date: string | undefined = undefined;
@@ -137,11 +141,9 @@ export const TahoMapsView: React.FC = () => {
         fw_id: selectedFw || undefined,
         coverage_range: coverageRange || undefined,
       });
-      setGisData(res);
+      if (tahoGisReqRef.current === reqId) setGisData(res);
     } catch (err: any) {
-      console.warn('Failed to fetch GIS analytics:', err);
-    } finally {
-      setIsFiltering(false);
+      if (tahoGisReqRef.current === reqId) console.warn('Failed to fetch GIS analytics:', err);
     }
   };
 
@@ -178,7 +180,6 @@ export const TahoMapsView: React.FC = () => {
     const enrichedFeatures = baseVillagesGeoJson.features.map((f: any) => {
       const vId = f.properties?.village_id;
       const m = metricsMap.get(vId);
-      const isSelected = vId === selectedVillage?.village_id;
       const hasActiveDisease = Boolean(m?.has_active_disease || (m?.disease_count ?? 0) > 0);
 
       // Color computation: If village has an active disease case or we are in disease layer, highlight in bright RED (#EF4444)
@@ -196,9 +197,9 @@ export const TahoMapsView: React.FC = () => {
           ...f.properties,
           fill_color: fillColor,
           fillColor: fillColor,
-          border_color: hasActiveDisease ? '#B91C1C' : isSelected ? '#1D4ED8' : '#0F172A',
-          border_width: hasActiveDisease ? 3.5 : isSelected ? 2.5 : 1.2,
-          fill_opacity: isSelected ? 0.92 : hasActiveDisease ? 0.88 : 0.72,
+          border_color: hasActiveDisease ? '#B91C1C' : '#0F172A',
+          border_width: hasActiveDisease ? 3.5 : 1.2,
+          fill_opacity: hasActiveDisease ? 0.88 : 0.72,
           coverage_pct: m?.coverage_pct ?? 0,
           animal_count: m?.animal_count ?? 0,
           farmer_count: m?.farmer_count ?? 0,
@@ -216,7 +217,11 @@ export const TahoMapsView: React.FC = () => {
       type: 'FeatureCollection',
       features: enrichedFeatures,
     };
-  }, [baseVillagesGeoJson, gisData?.villages, selectedVillage?.village_id]);
+  }, [baseVillagesGeoJson, gisData?.villages, layerMode]);
+
+  const handleVillageSelect = useCallback((vp: any) => {
+    setSelectedVillage(vp);
+  }, []);
 
   // 4. Fetch Deep Village Analytics when a Village is Clicked / Selected
   useEffect(() => {
@@ -802,7 +807,7 @@ export const TahoMapsView: React.FC = () => {
                 selectedTalukaProps={selectedTalukaProps}
                 selectedVillageId={selectedVillage?.village_id}
                 selectedVillageProps={selectedVillage}
-                onVillageSelect={(vp) => setSelectedVillage(vp)}
+                onVillageSelect={handleVillageSelect}
                 villagesGeoJson={enrichedVillagesGeoJson}
                 height="650px"
               />
@@ -911,13 +916,24 @@ export const TahoMapsView: React.FC = () => {
                             <span className="text-[10px] font-bold text-slate-600 block uppercase">પ્રજાતિ મુજબ સંખ્યા:</span>
                             <div className="grid grid-cols-2 gap-1.5 text-[11px]">
                               {Object.entries(villageAnalytics.species_breakdown || {}).map(([sp, cnt]: any) => (
-                                <div key={sp} className="p-1 rounded bg-slate-50 flex justify-between">
-                                  <span className="font-medium text-slate-700">{sp}:</span>
+                                <div key={sp} className="p-1.5 rounded bg-slate-50 flex items-center justify-between border border-slate-100">
+                                  <span className="font-medium text-slate-700 flex items-center gap-1">
+                                    <AnimalSpeciesIcon speciesCode={sp} className="w-3.5 h-3.5 text-[#135D43]" />
+                                    {sp}:
+                                  </span>
                                   <span className="font-mono font-bold text-slate-900">{cnt}</span>
                                 </div>
                               ))}
                             </div>
                           </div>
+
+                          <MapAnimalPopulationPanel
+                            districtId={overview?.district_id}
+                            talukaId={overview?.taluka_id}
+                            villageId={selectedVillage.village_id}
+                            locationLabel={selectedVillage.name_gu || selectedVillage.name_en}
+                            defaultExpanded={true}
+                          />
                         </div>
                       )}
 
@@ -1023,6 +1039,15 @@ export const TahoMapsView: React.FC = () => {
                 </div>
               )}
             </Card>
+
+            {overview?.taluka_id && (
+              <MapAnimalPopulationPanel
+                districtId={overview?.district_id}
+                talukaId={overview.taluka_id}
+                locationLabel={overview?.taluka_name_gu || overview?.taluka_name_en}
+                defaultExpanded={!selectedVillage}
+              />
+            )}
 
             {/* Village Directory List */}
             <Card className="p-3 bg-white border border-slate-200 shadow-xs text-xs space-y-2">

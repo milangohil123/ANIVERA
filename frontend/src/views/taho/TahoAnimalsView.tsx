@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useAuth } from '../../context/AuthContext';
 import { adminService } from '../../services/adminService';
 import { Card } from '../../components/common/Card';
@@ -11,51 +12,72 @@ import {
   RotateCcw,
   ChevronLeft,
   ChevronRight,
-  Syringe,
-  User,
 } from 'lucide-react';
 
 export const TahoAnimalsView: React.FC = () => {
   const { apiBaseUrl, selectedTalukaId } = useAuth();
-  const [data, setData] = useState<any>({ items: [], total: 0, page: 1, total_pages: 1 });
-  const [hierarchy, setHierarchy] = useState<any | null>(null);
   const [selectedVillageId, setSelectedVillageId] = useState<string>('');
   const [speciesFilter, setSpeciesFilter] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [debouncedSearch, setDebouncedSearch] = useState<string>('');
   const [currentPage, setCurrentPage] = useState<number>(1);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
 
-  const loadData = async (page = 1) => {
-    setIsLoading(true);
-    try {
-      const [anRes, hier] = await Promise.all([
-        adminService.listTahoAnimals(apiBaseUrl, {
-          taluka_id: selectedTalukaId || undefined,
-          search: searchQuery || undefined,
-          species: speciesFilter || undefined,
-          village_id: selectedVillageId || undefined,
-          page,
-          page_size: 15,
-        }),
-        adminService.getTahoHierarchy(apiBaseUrl, selectedTalukaId || undefined).catch(() => null),
-      ]);
-      setData(anRes);
-      setCurrentPage(page);
-      setHierarchy(hier);
-    } catch (err: any) {
-      console.warn('Animals load note:', err);
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  // Debounce search input (300ms) and reset pagination cleanly on filter change
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(searchQuery.trim());
+      setCurrentPage(1);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
 
   useEffect(() => {
-    loadData(1);
-  }, [apiBaseUrl, selectedVillageId, speciesFilter, selectedTalukaId]);
+    setCurrentPage(1);
+  }, [selectedVillageId, speciesFilter, selectedTalukaId]);
+
+  // Fetch filter dropdown hierarchy ONCE without polygon geometry
+  const { data: hierarchy } = useQuery({
+    queryKey: ['taho', 'hierarchy', apiBaseUrl, selectedTalukaId || 'default', 'no-geom'],
+    queryFn: () => adminService.getTahoHierarchy(apiBaseUrl, selectedTalukaId || undefined, false),
+    staleTime: 5 * 60 * 1000,
+    enabled: Boolean(apiBaseUrl),
+  });
+
+  // Fetch paginated animals list keeping previous page rendered during filter/page transitions
+  const {
+    data = { items: [], total: 0, page: 1, total_pages: 1 },
+    isLoading,
+    isFetching,
+    refetch,
+  } = useQuery({
+    queryKey: [
+      'animals',
+      'taho',
+      apiBaseUrl,
+      selectedTalukaId || 'default',
+      selectedVillageId,
+      speciesFilter,
+      debouncedSearch,
+      currentPage,
+    ],
+    queryFn: () =>
+      adminService.listTahoAnimals(apiBaseUrl, {
+        taluka_id: selectedTalukaId || undefined,
+        search: debouncedSearch || undefined,
+        species: speciesFilter || undefined,
+        village_id: selectedVillageId || undefined,
+        page: currentPage,
+        page_size: 15,
+      }),
+    placeholderData: keepPreviousData,
+    staleTime: 30 * 1000,
+    enabled: Boolean(apiBaseUrl),
+  });
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    loadData(1);
+    setDebouncedSearch(searchQuery.trim());
+    setCurrentPage(1);
   };
 
   const allVillages = hierarchy?.villages || [];
@@ -89,7 +111,7 @@ export const TahoAnimalsView: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => loadData(currentPage)} leftIcon={<RotateCcw className="w-3.5 h-3.5" />}>
+          <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching} leftIcon={<RotateCcw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin' : ''}`} />}>
             રીફ્રેશ
           </Button>
         </div>
@@ -205,7 +227,7 @@ export const TahoAnimalsView: React.FC = () => {
               variant="outline"
               size="sm"
               disabled={currentPage <= 1}
-              onClick={() => loadData(currentPage - 1)}
+              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
               leftIcon={<ChevronLeft className="w-3.5 h-3.5" />}
             >
               પાછલું
@@ -217,7 +239,7 @@ export const TahoAnimalsView: React.FC = () => {
               variant="outline"
               size="sm"
               disabled={currentPage >= data.total_pages}
-              onClick={() => loadData(currentPage + 1)}
+              onClick={() => setCurrentPage((p) => p + 1)}
               rightIcon={<ChevronRight className="w-3.5 h-3.5" />}
             >
               આગલું

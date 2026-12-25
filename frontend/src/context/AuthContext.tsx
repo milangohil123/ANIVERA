@@ -1,6 +1,8 @@
-import React, { createContext, useContext, useEffect, useState, useMemo, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { authService, type AuthSession } from '../services/authService';
 import { adminService } from '../services/adminService';
+import { apiCache } from '../utils/apiCache';
+import { queryClient } from '../lib/queryClient';
 import { type DeviceInfo } from '../services/syncController';
 import { type UserProfileResponse, type UserScopeResponse } from '../types/auth';
 
@@ -216,8 +218,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [session]);
 
   const rolePrefix = useMemo(() => getRolePrefix(role), [role]);
+  const inFlightProfileFetchRef = useRef<{ key: string; promise: Promise<void> } | null>(null);
 
-  const fetchProfileAndScope = useCallback(async (activeSession: AuthSession) => {
+  const fetchProfileAndScope = useCallback((activeSession: AuthSession, force = false): Promise<void> => {
+    const reqKey = `${activeSession.user?.id || ''}:${activeSession.accessToken}`;
+    if (!force && inFlightProfileFetchRef.current?.key === reqKey) {
+      return inFlightProfileFetchRef.current.promise;
+    }
+
+    const promise = (async () => {
     try {
       let token = await authService.getValidAccessToken(apiBaseUrl);
       if (!token) {
@@ -306,13 +315,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       console.warn('Failed to load user profile or rbac scope:', err);
       // Network or unexpected failure: do not grant fallback permissions
       setScope(null);
+    } finally {
+      if (inFlightProfileFetchRef.current?.key === reqKey) {
+        inFlightProfileFetchRef.current = null;
+      }
     }
+    })();
+
+    inFlightProfileFetchRef.current = { key: reqKey, promise };
+    return promise;
   }, [apiBaseUrl]);
+
+  const prevSessionIdentityRef = useRef<string | null>(null);
 
   useEffect(() => {
     const unsub = authService.subscribe((newSession) => {
       setSession(newSession);
       if (!newSession) {
+        prevSessionIdentityRef.current = null;
+        inFlightProfileFetchRef.current = null;
+        apiCache.clear();
+        queryClient.clear();
         setProfile(null);
         setScope(null);
         sessionStorage.removeItem('pashurakshak_cached_profile');
@@ -323,6 +346,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setSelectedTalukaIdState(null);
         setIsLoading(false);
       } else {
+        const nextIdentity = `${newSession.user?.id || ''}:${newSession.accessToken}`;
+        const prevIdentity = prevSessionIdentityRef.current;
+        prevSessionIdentityRef.current = nextIdentity;
+        // Skip duplicate /auth/me & /rbac/scope when only background offlineGrant updates accessToken-unchanged session
+        if (prevIdentity === nextIdentity) {
+          return;
+        }
         fetchProfileAndScope(newSession).finally(() => setIsLoading(false));
       }
     });
@@ -334,7 +364,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     const handleRbacUpdate = () => {
       if (session) {
-        fetchProfileAndScope(session);
+        fetchProfileAndScope(session, true);
       }
     };
     window.addEventListener('pashurakshak_rbac_updated', handleRbacUpdate);
@@ -345,6 +375,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsLoading(true);
     try {
       const newSession = await authService.loginStaff(apiBaseUrl, u, p);
+      // Joins the single in-flight fetch started by authService.subscribe (no duplicate /auth/me or /rbac/scope)
       await fetchProfileAndScope(newSession);
       return newSession;
     } finally {
@@ -365,6 +396,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = async () => {
     await authService.logout(apiBaseUrl);
+    apiCache.clear();
+    queryClient.clear();
     sessionStorage.removeItem('pashurakshak_selected_district_id');
     sessionStorage.removeItem('pashurakshak_selected_taluka_id');
     setSelectedDistrictIdState(null);
@@ -376,7 +409,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const refreshProfile = async () => {
     if (session) {
-      await fetchProfileAndScope(session);
+      await fetchProfileAndScope(session, true);
     }
   };
 

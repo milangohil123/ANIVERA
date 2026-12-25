@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     VERSION: str = "0.3.1"
     ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
     DEBUG: bool = os.getenv("DEBUG", "true").lower() in ("true", "1", "yes")
+    SQL_ECHO: bool = os.getenv("SQL_ECHO", "false").lower() in ("true", "1", "yes")
     API_V1_STR: str = os.getenv("API_V1_STR", "/api/v1")
 
     # Database Configuration (PostgreSQL 16)

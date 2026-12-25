@@ -12,10 +12,6 @@ import {
   FileSpreadsheet,
   FileCode,
   RotateCcw,
-  Layers,
-  Users,
-  Syringe,
-  Activity,
   ChevronRight,
   TrendingUp,
 } from 'lucide-react';
@@ -25,10 +21,8 @@ export const TahoReportsView: React.FC = () => {
   const { apiBaseUrl, selectedTalukaId } = useAuth();
   const [overview, setOverview] = useState<any | null>(null);
   const [hierarchy, setHierarchy] = useState<any | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
 
   const loadData = async () => {
-    setIsLoading(true);
     try {
       const [ov, hier] = await Promise.all([
         adminService.getTahoOverview(apiBaseUrl, selectedTalukaId || undefined),
@@ -38,8 +32,6 @@ export const TahoReportsView: React.FC = () => {
       setHierarchy(hier);
     } catch (err: any) {
       console.warn('Reports load note:', err);
-    } finally {
-      setIsLoading(false);
     }
   };
 
@@ -90,7 +82,6 @@ export const TahoReportsView: React.FC = () => {
   };
 
   const talukaName = overview?.taluka_name_gu || overview?.taluka_name_en || 'Taluka';
-  const villageList = hierarchy?.villages || [];
   const villageCoverage = overview?.charts?.village_coverage || [];
 
   return (

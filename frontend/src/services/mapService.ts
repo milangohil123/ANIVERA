@@ -47,15 +47,17 @@ export interface MapLayersResponse {
   vaccinationLayer: Record<string, VillageVaccinationMapItem>;
 }
 
+import { cachedJsonFetch } from './adminService';
+
 export const mapService = {
-  async getLayers(apiBaseUrl: string, token: string): Promise<MapLayersResponse> {
-    const res = await fetch(`${apiBaseUrl}/api/v1/maps/layers`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!res.ok) {
-      throw new Error(`Failed to load map layers: HTTP ${res.status}`);
-    }
-    return res.json();
+  async getLayers(apiBaseUrl: string, _token: string, includeGeometry = false): Promise<MapLayersResponse> {
+    const qs = includeGeometry ? '?include_geometry=true' : '';
+    return cachedJsonFetch<MapLayersResponse>(
+      apiBaseUrl,
+      `/api/v1/maps/layers${qs}`,
+      {},
+      60000
+    );
   },
 };
 

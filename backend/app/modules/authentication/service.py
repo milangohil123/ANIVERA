@@ -8,6 +8,7 @@ Coordinates:
 - Session revocation on logout
 - Audit trail logging on every authentication attempt
 """
+import asyncio
 import hashlib
 import logging
 import secrets
@@ -150,10 +151,10 @@ class AuthService:
                 detail="વારંવાર ખોટા પાસવર્ડના કારણે ખાતું અસ્થાયી રૂપે લોક થયેલ છે (Account is temporarily locked). કૃપા કરીને થોડા સમય પછી ફરી પ્રયાસ કરો."
             )
 
-        # 5. Strict Password Verification (Argon2id)
+        # 5. Strict Password Verification (Argon2id offloaded to worker thread so event loop never blocks)
         is_valid = False
         try:
-            is_valid = verify_password(password_raw, user.password_hash)
+            is_valid = await asyncio.to_thread(verify_password, password_raw, user.password_hash)
         except Exception as exc:
             logger.error("Password verification error: %s", exc)
 

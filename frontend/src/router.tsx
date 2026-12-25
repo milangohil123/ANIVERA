@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { Suspense } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { useAuth } from './context/AuthContext';
 import { ProtectedRoute } from './components/common/ProtectedRoute';
@@ -7,7 +7,7 @@ import { FarmerLoginView } from './views/auth/FarmerLoginView';
 import { AccessDeniedView } from './views/auth/AccessDeniedView';
 import { LandingPage } from './views/LandingPage';
 
-// Role Layouts
+// Role Layouts (kept static so sidebar/header shell mounts immediately)
 import {
   DahoLayoutWrapper,
   TahoLayoutWrapper,
@@ -18,86 +18,96 @@ import {
   AdminLayoutWrapper,
 } from './layouts/RoleLayoutWrappers';
 
-// Views
-import { DahoDistrictSelectorView } from './views/daho/DahoDistrictSelectorView';
-import { TahoTalukaSelectorView } from './views/taho/TahoTalukaSelectorView';
-import { TahoDashboard } from './views/taho/TahoDashboard';
-import { TahoMapsView } from './views/taho/TahoMapsView';
-import { TahoStaffView } from './views/taho/TahoStaffView';
-import { TahoCampaignsView } from './views/taho/TahoCampaignsView';
-import { TahoVaccinationsView } from './views/taho/TahoVaccinationsView';
-import { TahoAnimalsView } from './views/taho/TahoAnimalsView';
-import { TahoFarmersView } from './views/taho/TahoFarmersView';
-import { TahoSurveillanceView } from './views/taho/TahoSurveillanceView';
-import { TahoReportsView } from './views/taho/TahoReportsView';
-import { TahoProfileView } from './views/taho/TahoProfileView';
-import { DahoDashboard } from './views/daho/DahoDashboard';
-import { DahoCooperativesView } from './views/daho/DahoCooperativesView';
-import { DahoMasterDataView } from './views/daho/DahoMasterDataView';
-import { DahoStaffView } from './views/daho/DahoStaffView';
-import { DahoCampaignsView } from './views/daho/DahoCampaignsView';
-import { DahoCampsView } from './views/daho/DahoCampsView';
-import { DahoInventoryView } from './views/daho/DahoInventoryView';
-import { DahoSurveillanceView } from './views/daho/DahoSurveillanceView';
-import { DahoMapsView } from './views/daho/DahoMapsView';
-import { DahoReportsView } from './views/daho/DahoReportsView';
-import { DahoProfileView } from './views/daho/DahoProfileView';
-import { VoDashboard } from './views/vo/VoDashboard';
-import { VoDiseaseInboxView } from './views/vo/VoDiseaseInboxView';
-import { VoAnimalsView } from './views/vo/VoAnimalsView';
-import { VoVaccinationsView } from './views/vo/VoVaccinationsView';
-import { VoCampaignsView } from './views/vo/VoCampaignsView';
-import { VoCampsView } from './views/vo/VoCampsView';
-import { VoInventoryView } from './views/vo/VoInventoryView';
-import { VoSyncView } from './views/vo/VoSyncView';
-import { VoProfileView } from './views/vo/VoProfileView';
-import { VoReportsView } from './views/vo/VoReportsView';
-import { VoMapsView } from './views/vo/VoMapsView';
-import { VoFarmersView } from './views/vo/VoFarmersView';
-import { VoStaffView } from './views/vo/VoStaffView';
-import { VoVillagesView } from './views/vo/VoVillagesView';
-import { FwDashboard } from './views/fw/FwDashboard';
-import { FwVillagesView } from './views/fw/FwVillagesView';
-import { FwFarmersView } from './views/fw/FwFarmersView';
-import { FwAnimalsView } from './views/fw/FwAnimalsView';
-import { FwScanView } from './views/fw/FwScanView';
-import { FwVaccinationsView } from './views/fw/FwVaccinationsView';
-import { FwReportsView } from './views/fw/FwReportsView';
-import { FwProfileView } from './views/fw/FwProfileView';
-import { FarmerDashboard } from './views/farmer/FarmerDashboard';
-import { FarmerAnimalsView } from './views/farmer/FarmerAnimalsView';
-import { FarmerProfileView } from './views/farmer/FarmerProfileView';
-import { CoopDashboard } from './views/coop/CoopDashboard';
-import { CoopFarmersView } from './views/coop/CoopFarmersView';
-import { CoopAnimalsView } from './views/coop/CoopAnimalsView';
-import { CoopVaccinationsView } from './views/coop/CoopVaccinationsView';
-import { CoopCampaignsView } from './views/coop/CoopCampaignsView';
-import { CoopSurveillanceView } from './views/coop/CoopSurveillanceView';
-import { CoopVillageProgressView } from './views/coop/CoopVillageProgressView';
-import { CoopMapsView } from './views/coop/CoopMapsView';
-import { CoopCampsView } from './views/coop/CoopCampsView';
-import { CoopReportsView } from './views/coop/CoopReportsView';
-import { CoopProfileView } from './views/coop/CoopProfileView';
-import { AdminDashboard } from './views/admin/AdminDashboard';
-import { AdminCampaignsView } from './views/admin/AdminCampaignsView';
-import { AdminMasterManagementView } from './views/admin/AdminMasterManagementView';
-import { AdminStateMapView } from './views/admin/AdminStateMapView';
-import { AdminGeographyView } from './views/admin/AdminGeographyView';
-import { AdminDahoView } from './views/admin/AdminDahoView';
-import { AdminAssignmentsView } from './views/admin/AdminAssignmentsView';
-import { AdminOperationalOversightView } from './views/admin/AdminOperationalOversightView';
-import { AdminRbacView } from './views/admin/AdminRbacView';
-import { AdminUsersView } from './views/admin/AdminUsersView';
-import { AdminDevicesView } from './views/admin/AdminDevicesView';
-import { AdminAuditLogsView } from './views/admin/AdminAuditLogsView';
-import { AdminSystemHealthView } from './views/admin/AdminSystemHealthView';
-import { AdminProfileView } from './views/admin/AdminProfileView';
-import { FwDiseaseReportView } from './views/fw/FwDiseaseReportView';
-import { FwAttachmentView } from './views/fw/FwAttachmentView';
-import { FwPendingView } from './views/fw/FwPendingView';
-import { FwSyncView } from './views/fw/FwSyncView';
-import { NotificationsView } from './views/notifications/NotificationsView';
-import { InferenceAnalyticsDashboard } from './views/analytics/InferenceAnalyticsDashboard';
+function lazyView<T extends Record<string, React.ComponentType<any>>, K extends keyof T>(
+  loader: () => Promise<T>,
+  exportName: K
+) {
+  return React.lazy(async () => {
+    const mod = await loader();
+    return { default: mod[exportName] };
+  });
+}
+
+// Route-level code-split views (prevents loading all 70+ role pages in initial bundle)
+const DahoDistrictSelectorView = lazyView(() => import('./views/daho/DahoDistrictSelectorView'), 'DahoDistrictSelectorView');
+const TahoTalukaSelectorView = lazyView(() => import('./views/taho/TahoTalukaSelectorView'), 'TahoTalukaSelectorView');
+const TahoDashboard = lazyView(() => import('./views/taho/TahoDashboard'), 'TahoDashboard');
+const TahoMapsView = lazyView(() => import('./views/taho/TahoMapsView'), 'TahoMapsView');
+const TahoStaffView = lazyView(() => import('./views/taho/TahoStaffView'), 'TahoStaffView');
+const TahoCampaignsView = lazyView(() => import('./views/taho/TahoCampaignsView'), 'TahoCampaignsView');
+const TahoVaccinationsView = lazyView(() => import('./views/taho/TahoVaccinationsView'), 'TahoVaccinationsView');
+const TahoAnimalsView = lazyView(() => import('./views/taho/TahoAnimalsView'), 'TahoAnimalsView');
+const TahoFarmersView = lazyView(() => import('./views/taho/TahoFarmersView'), 'TahoFarmersView');
+const TahoSurveillanceView = lazyView(() => import('./views/taho/TahoSurveillanceView'), 'TahoSurveillanceView');
+const TahoReportsView = lazyView(() => import('./views/taho/TahoReportsView'), 'TahoReportsView');
+const TahoProfileView = lazyView(() => import('./views/taho/TahoProfileView'), 'TahoProfileView');
+const DahoDashboard = lazyView(() => import('./views/daho/DahoDashboard'), 'DahoDashboard');
+const DahoCooperativesView = lazyView(() => import('./views/daho/DahoCooperativesView'), 'DahoCooperativesView');
+const DahoMasterDataView = lazyView(() => import('./views/daho/DahoMasterDataView'), 'DahoMasterDataView');
+const DahoStaffView = lazyView(() => import('./views/daho/DahoStaffView'), 'DahoStaffView');
+const DahoCampaignsView = lazyView(() => import('./views/daho/DahoCampaignsView'), 'DahoCampaignsView');
+const DahoCampsView = lazyView(() => import('./views/daho/DahoCampsView'), 'DahoCampsView');
+const DahoInventoryView = lazyView(() => import('./views/daho/DahoInventoryView'), 'DahoInventoryView');
+const DahoSurveillanceView = lazyView(() => import('./views/daho/DahoSurveillanceView'), 'DahoSurveillanceView');
+const DahoMapsView = lazyView(() => import('./views/daho/DahoMapsView'), 'DahoMapsView');
+const DahoReportsView = lazyView(() => import('./views/daho/DahoReportsView'), 'DahoReportsView');
+const DahoProfileView = lazyView(() => import('./views/daho/DahoProfileView'), 'DahoProfileView');
+const VoDashboard = lazyView(() => import('./views/vo/VoDashboard'), 'VoDashboard');
+const VoDiseaseInboxView = lazyView(() => import('./views/vo/VoDiseaseInboxView'), 'VoDiseaseInboxView');
+const VoAnimalsView = lazyView(() => import('./views/vo/VoAnimalsView'), 'VoAnimalsView');
+const VoVaccinationsView = lazyView(() => import('./views/vo/VoVaccinationsView'), 'VoVaccinationsView');
+const VoCampaignsView = lazyView(() => import('./views/vo/VoCampaignsView'), 'VoCampaignsView');
+const VoCampsView = lazyView(() => import('./views/vo/VoCampsView'), 'VoCampsView');
+const VoInventoryView = lazyView(() => import('./views/vo/VoInventoryView'), 'VoInventoryView');
+const VoSyncView = lazyView(() => import('./views/vo/VoSyncView'), 'VoSyncView');
+const VoProfileView = lazyView(() => import('./views/vo/VoProfileView'), 'VoProfileView');
+const VoReportsView = lazyView(() => import('./views/vo/VoReportsView'), 'VoReportsView');
+const VoMapsView = lazyView(() => import('./views/vo/VoMapsView'), 'VoMapsView');
+const VoFarmersView = lazyView(() => import('./views/vo/VoFarmersView'), 'VoFarmersView');
+const VoStaffView = lazyView(() => import('./views/vo/VoStaffView'), 'VoStaffView');
+const VoVillagesView = lazyView(() => import('./views/vo/VoVillagesView'), 'VoVillagesView');
+const FwDashboard = lazyView(() => import('./views/fw/FwDashboard'), 'FwDashboard');
+const FwVillagesView = lazyView(() => import('./views/fw/FwVillagesView'), 'FwVillagesView');
+const FwFarmersView = lazyView(() => import('./views/fw/FwFarmersView'), 'FwFarmersView');
+const FwAnimalsView = lazyView(() => import('./views/fw/FwAnimalsView'), 'FwAnimalsView');
+const FwScanView = lazyView(() => import('./views/fw/FwScanView'), 'FwScanView');
+const FwVaccinationsView = lazyView(() => import('./views/fw/FwVaccinationsView'), 'FwVaccinationsView');
+const FwReportsView = lazyView(() => import('./views/fw/FwReportsView'), 'FwReportsView');
+const FwProfileView = lazyView(() => import('./views/fw/FwProfileView'), 'FwProfileView');
+const FarmerDashboard = lazyView(() => import('./views/farmer/FarmerDashboard'), 'FarmerDashboard');
+const FarmerAnimalsView = lazyView(() => import('./views/farmer/FarmerAnimalsView'), 'FarmerAnimalsView');
+const FarmerProfileView = lazyView(() => import('./views/farmer/FarmerProfileView'), 'FarmerProfileView');
+const CoopDashboard = lazyView(() => import('./views/coop/CoopDashboard'), 'CoopDashboard');
+const CoopFarmersView = lazyView(() => import('./views/coop/CoopFarmersView'), 'CoopFarmersView');
+const CoopAnimalsView = lazyView(() => import('./views/coop/CoopAnimalsView'), 'CoopAnimalsView');
+const CoopVaccinationsView = lazyView(() => import('./views/coop/CoopVaccinationsView'), 'CoopVaccinationsView');
+const CoopCampaignsView = lazyView(() => import('./views/coop/CoopCampaignsView'), 'CoopCampaignsView');
+const CoopSurveillanceView = lazyView(() => import('./views/coop/CoopSurveillanceView'), 'CoopSurveillanceView');
+const CoopVillageProgressView = lazyView(() => import('./views/coop/CoopVillageProgressView'), 'CoopVillageProgressView');
+const CoopMapsView = lazyView(() => import('./views/coop/CoopMapsView'), 'CoopMapsView');
+const CoopCampsView = lazyView(() => import('./views/coop/CoopCampsView'), 'CoopCampsView');
+const CoopReportsView = lazyView(() => import('./views/coop/CoopReportsView'), 'CoopReportsView');
+const CoopProfileView = lazyView(() => import('./views/coop/CoopProfileView'), 'CoopProfileView');
+const AdminDashboard = lazyView(() => import('./views/admin/AdminDashboard'), 'AdminDashboard');
+const AdminCampaignsView = lazyView(() => import('./views/admin/AdminCampaignsView'), 'AdminCampaignsView');
+const AdminMasterManagementView = lazyView(() => import('./views/admin/AdminMasterManagementView'), 'AdminMasterManagementView');
+const AdminStateMapView = lazyView(() => import('./views/admin/AdminStateMapView'), 'AdminStateMapView');
+const AdminGeographyView = lazyView(() => import('./views/admin/AdminGeographyView'), 'AdminGeographyView');
+const AdminDahoView = lazyView(() => import('./views/admin/AdminDahoView'), 'AdminDahoView');
+const AdminAssignmentsView = lazyView(() => import('./views/admin/AdminAssignmentsView'), 'AdminAssignmentsView');
+const AdminOperationalOversightView = lazyView(() => import('./views/admin/AdminOperationalOversightView'), 'AdminOperationalOversightView');
+const AdminRbacView = lazyView(() => import('./views/admin/AdminRbacView'), 'AdminRbacView');
+const AdminUsersView = lazyView(() => import('./views/admin/AdminUsersView'), 'AdminUsersView');
+const AdminDevicesView = lazyView(() => import('./views/admin/AdminDevicesView'), 'AdminDevicesView');
+const AdminAuditLogsView = lazyView(() => import('./views/admin/AdminAuditLogsView'), 'AdminAuditLogsView');
+const AdminSystemHealthView = lazyView(() => import('./views/admin/AdminSystemHealthView'), 'AdminSystemHealthView');
+const AdminProfileView = lazyView(() => import('./views/admin/AdminProfileView'), 'AdminProfileView');
+const FwDiseaseReportView = lazyView(() => import('./views/fw/FwDiseaseReportView'), 'FwDiseaseReportView');
+const FwAttachmentView = lazyView(() => import('./views/fw/FwAttachmentView'), 'FwAttachmentView');
+const FwPendingView = lazyView(() => import('./views/fw/FwPendingView'), 'FwPendingView');
+const FwSyncView = lazyView(() => import('./views/fw/FwSyncView'), 'FwSyncView');
+const NotificationsView = lazyView(() => import('./views/notifications/NotificationsView'), 'NotificationsView');
+const InferenceAnalyticsDashboard = lazyView(() => import('./views/analytics/InferenceAnalyticsDashboard'), 'InferenceAnalyticsDashboard');
 
 const RootRedirect: React.FC = () => {
   const { isAuthenticated, rolePrefix, isLoading } = useAuth();
@@ -106,9 +116,19 @@ const RootRedirect: React.FC = () => {
   return <Navigate to={rolePrefix} replace />;
 };
 
+const RouteFallback: React.FC = () => (
+  <div className="min-h-[40vh] flex items-center justify-center text-xs text-slate-500">
+    <div className="flex items-center gap-2">
+      <div className="w-5 h-5 rounded-full border-2 border-[#176B5B] border-t-transparent animate-spin" />
+      <span>લોડ થઈ રહ્યું છે...</span>
+    </div>
+  </div>
+);
+
 export const AppRoutes: React.FC = () => {
   return (
-    <Routes>
+    <Suspense fallback={<RouteFallback />}>
+      <Routes>
       {/* Public Auth Routes */}
       <Route path="/login" element={<LoginView />} />
       <Route path="/farmer/login" element={<FarmerLoginView />} />
@@ -321,5 +341,6 @@ export const AppRoutes: React.FC = () => {
       {/* Wildcard / Fallback */}
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </Suspense>
   );
 };

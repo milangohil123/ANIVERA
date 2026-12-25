@@ -27,6 +27,7 @@ import type { LiveFieldWorkerItem } from '../../services/dutyService';
 import { useAuth } from '../../context/AuthContext';
 import { locationTrackingService } from '../../services/locationTrackingService';
 import { googleMapsService } from '../../services/googleMapsService';
+import { MapAnimalPopulationPanel } from './MapAnimalPopulationPanel';
 
 export type MapLayerMode = 'VACCINATION' | 'SURVEILLANCE';
 export type CoverageCategory = 'ALL' | 'HIGH' | 'MODERATE' | 'LOW' | 'NODATA';
@@ -129,16 +130,25 @@ export const GoogleMapViewer: React.FC<GoogleMapViewerProps> = ({
   const [coverageFilter, setCoverageFilter] = useState<CoverageCategory>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isLocatingUser, setIsLocatingUser] = useState<boolean>(false);
+  const [gpsStatusMsg, setGpsStatusMsg] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const fullContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<maplibregl.Map | null>(null);
-  const markersRef = useRef<maplibregl.Marker[]>([]);
+  const isMapLoadedRef = useRef<boolean>(false);
+  const villagePopupRef = useRef<maplibregl.Popup | null>(null);
   const fwMarkersRef = useRef<maplibregl.Marker[]>([]);
   const userMarkerRef = useRef<maplibregl.Marker | null>(null);
   const hasFittedBoundsRef = useRef<boolean>(false);
-  const locateUserRef = useRef<() => void>();
+  const locateUserRef = useRef<(isManual?: boolean) => void>();
+  const onVillageSelectRef = useRef(onVillageSelect);
+  onVillageSelectRef.current = onVillageSelect;
+  const onFieldWorkerSelectRef = useRef(onFieldWorkerSelect);
+  onFieldWorkerSelectRef.current = onFieldWorkerSelect;
+  const villagesByIdRef = useRef<Map<string, ProcessedVillageLocation>>(new Map());
+  const activeLayerRef = useRef<MapLayerMode>(activeLayer);
+  activeLayerRef.current = activeLayer;
 
   const handleLayerSwitch = (layer: MapLayerMode) => {
     setInternalLayer(layer);
@@ -293,13 +303,110 @@ export const GoogleMapViewer: React.FC<GoogleMapViewerProps> = ({
         'top-right'
       );
 
+      map.on('error', (evt: any) => {
+        const msg = String(evt?.error?.message || evt?.error || '');
+        if (msg.includes('Failed to fetch') || msg.includes('AbortError') || msg.includes('NetworkError')) {
+          return;
+        }
+        console.warn('MapLibre GL note:', evt?.error || evt);
+      });
+
       mapInstanceRef.current = map;
 
       map.on('load', () => {
+        if (mapInstanceRef.current !== map) return;
+        isMapLoadedRef.current = true;
         map.resize();
-        // Immediately query live browser geolocation with zero cache to locate user's real location
+
+        // Setup persistent WebGL GeoJSON source and circle/badge layers for village pins
+        map.addSource('villages-points-source', {
+          type: 'geojson',
+          data: { type: 'FeatureCollection', features: [] },
+        });
+
+        map.addLayer({
+          id: 'villages-selected-halo',
+          type: 'circle',
+          source: 'villages-points-source',
+          paint: {
+            'circle-radius': 21,
+            'circle-color': 'transparent',
+            'circle-stroke-width': 3,
+            'circle-stroke-color': ['get', 'pinColor'],
+            'circle-stroke-opacity': ['case', ['==', ['get', 'id'], ''], 0.9, 0],
+          },
+        });
+
+        map.addLayer({
+          id: 'villages-circles-layer',
+          type: 'circle',
+          source: 'villages-points-source',
+          paint: {
+            'circle-radius': ['case', ['==', ['get', 'id'], ''], 17, 13],
+            'circle-color': ['get', 'pinColor'],
+            'circle-stroke-width': ['case', ['==', ['get', 'id'], ''], 3, 2],
+            'circle-stroke-color': '#FFFFFF',
+          },
+        });
+
+        map.addLayer({
+          id: 'villages-badges-layer',
+          type: 'symbol',
+          source: 'villages-points-source',
+          layout: {
+            'icon-image': ['get', 'badgeIconId'],
+            'icon-allow-overlap': true,
+            'icon-ignore-placement': true,
+            'icon-size': 0.5,
+          },
+        });
+
+        const handleVillageLayerClick = (e: maplibregl.MapLayerMouseEvent) => {
+          const feat = e.features?.[0];
+          const vId = feat?.properties?.id;
+          if (!vId) return;
+          const village = villagesByIdRef.current.get(String(vId));
+          if (!village) return;
+
+          setSelectedVillage(village);
+          onVillageSelectRef.current?.(village);
+
+          const isSurv = activeLayerRef.current === 'SURVEILLANCE';
+          const markerColor = isSurv ? village.survColor : village.vacColor;
+          const popupContent = `
+            <div style="font-family: Inter, sans-serif; padding: 4px 6px; font-size: 11px;">
+              <div style="font-weight: bold; font-size: 13px; color: #0F172A; margin-bottom: 2px;">
+                ${village.nameGu} (${village.nameEn})
+              </div>
+              <div style="color: #64748B; font-size: 10px; margin-bottom: 4px;">
+                ${village.taluka} તાલુકો • કોડ: ${village.code}
+              </div>
+              <div style="display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; padding-top: 4px; border-top: 1px solid #E2E8F0;">
+                <span style="color: #475569;">${isSurv ? 'શંકાસ્પદ કેસ:' : 'કવરેજ:'}</span>
+                <span style="font-weight: bold; color: ${markerColor};">
+                  ${isSurv ? village.suspectedCases + ' કેસ' : village.vaccinationPct + '%'}
+                </span>
+              </div>
+            </div>
+          `;
+          if (villagePopupRef.current) villagePopupRef.current.remove();
+          villagePopupRef.current = new maplibregl.Popup({ offset: 16, closeButton: false })
+            .setLngLat([village.lng, village.lat])
+            .setHTML(popupContent)
+            .addTo(map);
+        };
+
+        map.on('click', 'villages-circles-layer', handleVillageLayerClick);
+        map.on('mouseenter', 'villages-circles-layer', () => {
+          map.getCanvas().style.cursor = 'pointer';
+        });
+        map.on('mouseleave', 'villages-circles-layer', () => {
+          map.getCanvas().style.cursor = '';
+        });
+
+        // Query browser geolocation non-blockingly for FW live map without blocking initial render
         if (typeof navigator !== 'undefined' && navigator.geolocation) {
-          locateUserRef.current?.();
+          locateUserRef.current?.(false);
         }
       });
     } catch (err) {
@@ -307,6 +414,17 @@ export const GoogleMapViewer: React.FC<GoogleMapViewerProps> = ({
     }
 
     return () => {
+      isMapLoadedRef.current = false;
+      if (villagePopupRef.current) {
+        villagePopupRef.current.remove();
+        villagePopupRef.current = null;
+      }
+      fwMarkersRef.current.forEach((m) => m.remove());
+      fwMarkersRef.current = [];
+      if (userMarkerRef.current) {
+        userMarkerRef.current.remove();
+        userMarkerRef.current = null;
+      }
       if (mapInstanceRef.current) {
         mapInstanceRef.current.remove();
         mapInstanceRef.current = null;
@@ -314,99 +432,71 @@ export const GoogleMapViewer: React.FC<GoogleMapViewerProps> = ({
     };
   }, []);
 
+  // Helper to ensure crisp Canvas2D badge image for a percentage or status symbol without external fonts
+  const ensureBadgeImage = (map: maplibregl.Map, text: string): string => {
+    const iconId = `village-badge-${text}`;
+    if (map.hasImage(iconId)) return iconId;
+    const size = 48;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, size, size);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `bold ${text.length >= 4 ? '14px' : '18px'} Inter, system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, size / 2, size / 2 + 1);
+      const imgData = ctx.getImageData(0, 0, size, size);
+      map.addImage(iconId, { width: size, height: size, data: imgData.data });
+    }
+    return iconId;
+  };
+
   // --------------------------------------------------------------------------
-  // 3. Render Village Markers on Map Canvas
+  // 3. Render Village Pins via WebGL GeoJSON Circle + Badge Symbol Layers
   // --------------------------------------------------------------------------
   useEffect(() => {
     const map = mapInstanceRef.current;
-    if (!map) return;
+    if (!map || !isMapLoadedRef.current) return;
 
-    // Clear existing markers
-    markersRef.current.forEach((m) => m.remove());
-    markersRef.current = [];
+    const src = map.getSource('villages-points-source') as maplibregl.GeoJSONSource | undefined;
+    if (!src) return;
 
-    // For Field Worker view (roleScope === 'FW'), we show ONLY the single current live location of the Field Worker,
-    // not showing clutter pins for all assigned villages (unless specifically selected in search/filter).
     const villagesToRender = roleScope === 'FW'
       ? (selectedVillage ? [selectedVillage] : (searchQuery.trim() ? filteredVillages : []))
       : filteredVillages;
 
-    villagesToRender.forEach((village) => {
+    const lookup = new Map<string, ProcessedVillageLocation>();
+    const features = villagesToRender.map((village) => {
+      lookup.set(village.id, village);
       const isSurv = activeLayer === 'SURVEILLANCE';
-      const markerColor = isSurv ? village.survColor : village.vacColor;
-      const isSelected = selectedVillage?.id === village.id;
-
-      // Custom Pin DOM element
-      const el = document.createElement('div');
-      el.className = 'custom-map-marker transition-transform duration-150 cursor-pointer';
-      el.style.width = isSelected ? '34px' : '26px';
-      el.style.height = isSelected ? '34px' : '26px';
-      el.style.borderRadius = '50%';
-      el.style.backgroundColor = markerColor;
-      el.style.border = isSelected ? '3px solid #FFFFFF' : '2px solid #FFFFFF';
-      el.style.boxShadow = isSelected
-        ? '0 0 0 3px ' + markerColor + ', 0 6px 12px rgba(0,0,0,0.35)'
-        : '0 2px 6px rgba(0,0,0,0.25)';
-      el.style.display = 'flex';
-      el.style.alignItems = 'center';
-      el.style.justifyContent = 'center';
-      el.style.color = '#FFFFFF';
-      el.style.fontWeight = 'bold';
-      el.style.fontSize = isSelected ? '11px' : '9px';
-      el.style.fontFamily = 'Inter, sans-serif';
-
+      const pinColor = isSurv ? village.survColor : village.vacColor;
+      let badgeText = '—';
       if (isSurv) {
-        if (village.survStatus === 'CONFIRMED') {
-          el.innerHTML = '!';
-        } else if (village.survStatus === 'SUSPECTED') {
-          el.innerHTML = '?';
-        } else {
-          el.innerHTML = '✓';
-        }
+        badgeText = village.survStatus === 'CONFIRMED' ? '!' : village.survStatus === 'SUSPECTED' ? '?' : '✓';
       } else {
-        el.innerHTML = village.totalAnimals > 0 ? `${village.vaccinationPct}%` : '—';
+        badgeText = village.totalAnimals > 0 ? `${village.vaccinationPct}%` : '—';
       }
-
-      // Popup
-      const popupContent = `
-        <div style="font-family: Inter, sans-serif; padding: 4px 6px; font-size: 11px;">
-          <div style="font-weight: bold; font-size: 13px; color: #0F172A; margin-bottom: 2px;">
-            ${village.nameGu} (${village.nameEn})
-          </div>
-          <div style="color: #64748B; font-size: 10px; margin-bottom: 4px;">
-            ${village.taluka} તાલુકો • કોડ: ${village.code}
-          </div>
-          <div style="display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; padding-top: 4px; border-top: 1px solid #E2E8F0;">
-            <span style="color: #475569;">${isSurv ? 'શંકાસ્પદ કેસ:' : 'કવરેજ:'}</span>
-            <span style="font-weight: bold; color: ${markerColor};">
-              ${isSurv ? village.suspectedCases + ' કેસ' : village.vaccinationPct + '%'}
-            </span>
-          </div>
-        </div>
-      `;
-
-      const popup = new maplibregl.Popup({ offset: 16, closeButton: false }).setHTML(popupContent);
-
-      const marker = new maplibregl.Marker({ element: el })
-        .setLngLat([village.lng, village.lat])
-        .setPopup(popup)
-        .addTo(map);
-
-      el.addEventListener('click', () => {
-        setSelectedVillage(village);
-        onVillageSelect?.(village);
-        map.flyTo({
-          center: [village.lng, village.lat],
-          zoom: Math.max(map.getZoom(), 12.5),
-          speed: 1.2,
-        });
-      });
-
-      markersRef.current.push(marker);
+      const badgeIconId = ensureBadgeImage(map, badgeText);
+      return {
+        type: 'Feature' as const,
+        geometry: {
+          type: 'Point' as const,
+          coordinates: [village.lng, village.lat] as [number, number],
+        },
+        properties: {
+          id: village.id,
+          pinColor,
+          badgeIconId,
+        },
+      };
     });
+    villagesByIdRef.current = lookup;
+    src.setData({ type: 'FeatureCollection', features });
 
     // Auto fit bounds ONCE upon initial village data load for VO/DAHO views.
-    // For Field Worker view (roleScope === 'FW'), do not fit bounds to all assigned villages; keep focused on FW live location.
     if (roleScope !== 'FW' && filteredVillages.length > 0 && !hasFittedBoundsRef.current) {
       hasFittedBoundsRef.current = true;
       const bounds = new maplibregl.LngLatBounds();
@@ -417,7 +507,21 @@ export const GoogleMapViewer: React.FC<GoogleMapViewerProps> = ({
         // bounds fit fallback
       }
     }
-  }, [filteredVillages, activeLayer, selectedVillage, onVillageSelect]);
+  }, [filteredVillages, activeLayer, roleScope, searchQuery]);
+
+  // Separate lightweight paint update when only selectedVillage changes (zero GeoJSON rebuild/DOM churn)
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map || !isMapLoadedRef.current) return;
+    const selId = selectedVillage?.id || '';
+    if (map.getLayer('villages-circles-layer')) {
+      map.setPaintProperty('villages-circles-layer', 'circle-radius', ['case', ['==', ['get', 'id'], selId], 17, 13]);
+      map.setPaintProperty('villages-circles-layer', 'circle-stroke-width', ['case', ['==', ['get', 'id'], selId], 3, 2]);
+    }
+    if (map.getLayer('villages-selected-halo')) {
+      map.setPaintProperty('villages-selected-halo', 'circle-stroke-opacity', ['case', ['==', ['get', 'id'], selId], 0.9, 0]);
+    }
+  }, [selectedVillage?.id]);
 
   // --------------------------------------------------------------------------
   // 3.1 Render Live Field Worker Pins & Radar Pulses
@@ -549,7 +653,7 @@ export const GoogleMapViewer: React.FC<GoogleMapViewerProps> = ({
       el.addEventListener('click', () => {
         setSelectedFw(fw);
         setSelectedVillage(null);
-        onFieldWorkerSelect?.(fw);
+        onFieldWorkerSelectRef.current?.(fw);
         map.flyTo({
           center: [fw.last_known_longitude!, fw.last_known_latitude!],
           zoom: Math.max(map.getZoom(), 13),
@@ -559,21 +663,23 @@ export const GoogleMapViewer: React.FC<GoogleMapViewerProps> = ({
 
       fwMarkersRef.current.push(marker);
     });
-  }, [liveFieldWorkers, showFwLayer, selectedFw, onFieldWorkerSelect]);
+  }, [liveFieldWorkers, showFwLayer, selectedFw?.fw_user_id, roleScope, session?.user?.id]);
 
   // --------------------------------------------------------------------------
-  // 4. HTML5 Browser Geolocation (Locate Me - Strictly Live, Zero Stale Cache)
+  // 4. HTML5 Browser Geolocation (Locate Me - Non-blocking Live GPS Status)
   // --------------------------------------------------------------------------
-  const handleLocateUser = () => {
+  const handleLocateUser = (isManual = true) => {
     if (!navigator.geolocation) {
-      alert('તમારા બ્રાઉઝરમાં જીઓ-લોકેશન સપોર્ટેડ નથી.');
+      setGpsStatusMsg('તમારા બ્રાઉઝરમાં જીઓ-લોકેશન સપોર્ટેડ નથી.');
       return;
     }
 
     setIsLocatingUser(true);
+    setGpsStatusMsg(null);
 
     const onPosSuccess = async (pos: GeolocationPosition) => {
       setIsLocatingUser(false);
+      setGpsStatusMsg(null);
       const { latitude, longitude } = pos.coords;
 
       const map = mapInstanceRef.current;
@@ -652,7 +758,11 @@ export const GoogleMapViewer: React.FC<GoogleMapViewerProps> = ({
           } else if (fallbackErr.code === fallbackErr.TIMEOUT) {
             msg = 'GPS સ્થાન મેળવવામાં સમય સમાપ્ત થઈ ગયો. કૃપા કરીને ફરી પ્રયાસ કરો.';
           }
-          alert(msg);
+          setGpsStatusMsg(msg);
+          if (isManual) {
+            // Non-blocking UI badge displays the exact GPS status instead of blocking alerts
+            console.info('GPS locate fallback:', msg);
+          }
         },
         { enableHighAccuracy: false, timeout: 12000, maximumAge: 0 }
       );
@@ -840,8 +950,13 @@ export const GoogleMapViewer: React.FC<GoogleMapViewerProps> = ({
 
         {/* Locate Me & Reset View Action Buttons */}
         <div className="flex items-center gap-2">
+          {gpsStatusMsg && (
+            <span className="text-[11px] px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 max-w-[260px] truncate" title={gpsStatusMsg}>
+              {gpsStatusMsg}
+            </span>
+          )}
           <button
-            onClick={handleLocateUser}
+            onClick={() => handleLocateUser(true)}
             disabled={isLocatingUser}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-700 hover:text-[#135D43] hover:border-[#135D43]/40 font-semibold shadow-2xs transition-all disabled:opacity-50"
             title="મારી વર્તમાન સ્થિતિ મેળવો"
@@ -1032,6 +1147,13 @@ export const GoogleMapViewer: React.FC<GoogleMapViewerProps> = ({
                   </div>
                 </div>
               </div>
+
+              {/* Village Animal Species Breakdown & Registered Animals */}
+              <MapAnimalPopulationPanel
+                villageId={selectedVillage.id}
+                locationLabel={selectedVillage.nameGu}
+                defaultExpanded={false}
+              />
 
               {/* Coordinates & External Google Maps Navigation Destination */}
               <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-[11px] text-slate-500">

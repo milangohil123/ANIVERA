@@ -31,6 +31,7 @@ export const hi = {
     UNKNOWN: 'अज्ञात पद',
   },
   nav: {
+    overview: 'अवलोकन',
     sections: {
       operations: 'परिचालन (OPERATIONS)',
       records: 'रिकॉर्ड और उपकरण (RECORDS)',

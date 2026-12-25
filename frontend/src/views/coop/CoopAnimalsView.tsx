@@ -15,12 +15,10 @@ import {
   Eye,
   CheckCircle2,
   Clock,
-  AlertTriangle,
   Syringe,
   MapPin,
   ChevronRight,
   ArrowRight,
-  Filter,
   User,
 } from 'lucide-react';
 

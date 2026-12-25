@@ -8,22 +8,15 @@ import { StatusChip } from '../../components/common/StatusChip';
 import { transliterateToGujarati } from '../../utils/transliterateGujarati';
 import {
   Syringe,
-  Search,
-  Filter,
   RotateCcw,
-  Calendar,
   CheckCircle2,
-  Clock,
-  PawPrint,
   ChevronLeft,
   ChevronRight,
   Building2,
   ShieldCheck,
-  AlertTriangle,
   X,
   FileCheck,
   Bell,
-  Users,
 } from 'lucide-react';
 
 export const TahoVaccinationsView: React.FC = () => {

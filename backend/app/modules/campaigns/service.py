@@ -1924,35 +1924,126 @@ class CampaignService:
         district_acc: Dict[uuid.UUID, Dict[str, Any]] = {}
         taluka_acc: Dict[uuid.UUID, Dict[str, Any]] = {}
 
-        for v_id in villages:
-            v_obj = await self.db.get(Village, v_id)
-            if not v_obj:
-                continue
-            taluka = await self.db.get(Taluka, v_obj.taluka_id) if v_obj.taluka_id else None
-            district = await self.db.get(District, v_obj.district_id) if v_obj.district_id else (
-                await self.db.get(District, taluka.district_id) if (taluka and taluka.district_id) else None
-            )
+        # Bulk-load geography, assignments, counts, and verification user names (eliminates per-village N+1 queries)
+        village_map: Dict[uuid.UUID, Village] = {}
+        taluka_map: Dict[uuid.UUID, Taluka] = {}
+        district_map: Dict[uuid.UUID, District] = {}
+        vo_by_village: Dict[uuid.UUID, UserBrief] = {}
+        active_camp_asgn_keys: set = set()
+        active_camp_asgn_dt: Dict[tuple, datetime] = {}
+        eligible_by_village: Dict[uuid.UUID, int] = {}
+        vax_by_village: Dict[uuid.UUID, int] = {}
+        fws_by_village: Dict[uuid.UUID, List[UserBrief]] = {}
+        verif_user_names: Dict[uuid.UUID, str] = {}
 
-            # Assigned VO
+        if villages:
+            v_objs = list((await self.db.execute(select(Village).where(Village.id.in_(villages)))).scalars().all())
+            village_map = {v.id: v for v in v_objs}
+
+            taluka_ids = list({v.taluka_id for v in v_objs if v.taluka_id})
+            if taluka_ids:
+                t_objs = list((await self.db.execute(select(Taluka).where(Taluka.id.in_(taluka_ids)))).scalars().all())
+                taluka_map = {t.id: t for t in t_objs}
+
+            district_ids = list(
+                {v.district_id for v in v_objs if v.district_id}
+                | {t.district_id for t in taluka_map.values() if t.district_id}
+            )
+            if district_ids:
+                d_objs = list((await self.db.execute(select(District).where(District.id.in_(district_ids)))).scalars().all())
+                district_map = {d.id: d for d in d_objs}
+
             vo_stmt = (
-                select(User.id, User.full_name, User.username, User.designation)
-                .join(UserVillageAssignment, UserVillageAssignment.user_id == User.id)
+                select(UserVillageAssignment.village_id, User.id, User.full_name, User.username, User.designation)
+                .join(User, UserVillageAssignment.user_id == User.id)
                 .where(
-                    UserVillageAssignment.village_id == v_id,
+                    UserVillageAssignment.village_id.in_(villages),
                     UserVillageAssignment.ended_at.is_(None),
                     User.role.in_(["VET_OFFICER", "VO"]),
-                    func.upper(User.status) == "ACTIVE"
+                    func.upper(User.status) == "ACTIVE",
                 )
             )
-            vo_row = (await self.db.execute(vo_stmt)).first()
-            assigned_vo = UserBrief(
-                user_id=vo_row[0],
-                full_name=vo_row[1],
-                username=vo_row[2],
-                designation=vo_row[3]
-            ) if vo_row else None
+            for row in (await self.db.execute(vo_stmt)).all():
+                if row[0] not in vo_by_village:
+                    vo_by_village[row[0]] = UserBrief(
+                        user_id=row[1],
+                        full_name=row[2],
+                        username=row[3],
+                        designation=row[4],
+                    )
 
-            # Acceptance status
+            asgn_stmt = select(CampaignAssignment).where(
+                CampaignAssignment.campaign_id == campaign.id,
+                CampaignAssignment.village_id.in_(villages),
+                CampaignAssignment.ended_at.is_(None),
+            )
+            for ca in (await self.db.execute(asgn_stmt)).scalars().all():
+                key = (ca.village_id, ca.worker_user_id)
+                if key not in active_camp_asgn_keys:
+                    active_camp_asgn_keys.add(key)
+                    active_camp_asgn_dt[key] = ca.assigned_at
+
+            dyn_stmt = (
+                select(Animal.village_id, func.count(Animal.id))
+                .where(
+                    Animal.village_id.in_(villages),
+                    Animal.status == "ACTIVE",
+                    Animal.species_code.in_(target_species),
+                )
+                .group_by(Animal.village_id)
+            )
+            eligible_by_village = dict((await self.db.execute(dyn_stmt)).all())
+
+            vax_stmt = (
+                select(AnimalEvent.village_id, func.count(func.distinct(AnimalEvent.animal_id)))
+                .select_from(AnimalEvent)
+                .join(VaccinationDetail, AnimalEvent.event_id == VaccinationDetail.event_id)
+                .where(
+                    AnimalEvent.village_id.in_(villages),
+                    AnimalEvent.event_type == "VACCINATION",
+                    (VaccinationDetail.campaign_id == campaign.id)
+                    | ((VaccinationDetail.campaign_id.is_(None)) & (AnimalEvent.event_date >= (campaign.start_date or date(2020, 1, 1)))),
+                )
+                .group_by(AnimalEvent.village_id)
+            )
+            vax_by_village = dict((await self.db.execute(vax_stmt)).all())
+
+            fw_stmt = (
+                select(CampaignAssignment.village_id, User.id, User.full_name, User.username, User.designation)
+                .join(User, CampaignAssignment.worker_user_id == User.id)
+                .where(
+                    CampaignAssignment.campaign_id == campaign.id,
+                    CampaignAssignment.village_id.in_(villages),
+                    CampaignAssignment.ended_at.is_(None),
+                    User.role.in_(["FIELD_WORKER", "FW"]),
+                )
+            )
+            for row in (await self.db.execute(fw_stmt)).all():
+                fws_by_village.setdefault(row[0], []).append(
+                    UserBrief(user_id=row[1], full_name=row[2], username=row[3], designation=row[4])
+                )
+
+            verif_uids = list(
+                {v.submitted_by for v in verif_rows if v.submitted_by}
+                | {v.verified_by for v in verif_rows if v.verified_by}
+            )
+            if verif_uids:
+                u_stmt = select(User.id, User.full_name).where(User.id.in_(verif_uids))
+                verif_user_names = dict((await self.db.execute(u_stmt)).all())
+
+        for v_id in villages:
+            v_obj = village_map.get(v_id)
+            if not v_obj:
+                continue
+            taluka = taluka_map.get(v_obj.taluka_id) if v_obj.taluka_id else None
+            district = (
+                district_map.get(v_obj.district_id)
+                if v_obj.district_id
+                else (district_map.get(taluka.district_id) if (taluka and taluka.district_id) else None)
+            )
+
+            assigned_vo = vo_by_village.get(v_id)
+
             notif_info = notif_map.get(str(v_id))
             if not assigned_vo:
                 acc_status = "UNASSIGNED"
@@ -1963,36 +2054,20 @@ class CampaignService:
                 rej_reason = notif_info[1]
                 assigned_dt = notif_info[2]
             else:
-                va = await self.repo.get_active_assignment(campaign.id, v_id, assigned_vo.user_id)
-                acc_status = "ACCEPTED" if va else "PENDING_ACCEPTANCE"
+                asgn_key = (v_id, assigned_vo.user_id)
+                has_va = asgn_key in active_camp_asgn_keys
+                acc_status = "ACCEPTED" if has_va else "PENDING_ACCEPTANCE"
                 rej_reason = None
-                assigned_dt = va.assigned_at if va else campaign.created_at
+                assigned_dt = active_camp_asgn_dt.get(asgn_key) if has_va else campaign.created_at
 
-            # Eligible animals count in this village
-            dyn_stmt = select(func.count(Animal.id)).where(
-                Animal.village_id == v_id,
-                Animal.status == "ACTIVE",
-                Animal.species_code.in_(target_species)
-            )
-            v_eligible = (await self.db.execute(dyn_stmt)).scalar() or 0
-
-            # Vaccinated count
-            vax_stmt = select(func.count(func.distinct(AnimalEvent.animal_id))).select_from(AnimalEvent).join(
-                VaccinationDetail, AnimalEvent.event_id == VaccinationDetail.event_id
-            ).where(
-                AnimalEvent.village_id == v_id,
-                AnimalEvent.event_type == "VACCINATION",
-                (VaccinationDetail.campaign_id == campaign.id) |
-                ((VaccinationDetail.campaign_id.is_(None)) & (AnimalEvent.event_date >= (campaign.start_date or date(2020, 1, 1))))
-            )
-            v_vax = (await self.db.execute(vax_stmt)).scalar() or 0
+            v_eligible = eligible_by_village.get(v_id, 0)
+            v_vax = vax_by_village.get(v_id, 0)
             v_rem = max(0, v_eligible - v_vax)
             v_pct = round((v_vax / v_eligible * 100), 1) if v_eligible > 0 else 0.0
 
             tot_eligible += v_eligible
             tot_vaccinated += v_vax
 
-            # Accumulate district-level metrics
             if district:
                 if district.id not in district_acc:
                     district_acc[district.id] = {
@@ -2010,7 +2085,6 @@ class CampaignService:
                 district_acc[district.id]["remaining_count"] += v_rem
                 district_acc[district.id]["villages_count"] += 1
 
-            # Accumulate taluka-level metrics
             if taluka:
                 if taluka.id not in taluka_acc:
                     taluka_acc[taluka.id] = {
@@ -2028,23 +2102,8 @@ class CampaignService:
                 taluka_acc[taluka.id]["remaining_count"] += v_rem
                 taluka_acc[taluka.id]["villages_count"] += 1
 
-            # Assigned FWs
-            fw_stmt = (
-                select(User.id, User.full_name, User.username, User.designation)
-                .join(CampaignAssignment, CampaignAssignment.worker_user_id == User.id)
-                .where(
-                    CampaignAssignment.campaign_id == campaign.id,
-                    CampaignAssignment.village_id == v_id,
-                    CampaignAssignment.ended_at.is_(None),
-                    User.role.in_(["FIELD_WORKER", "FW"])
-                )
-            )
-            assigned_fws = [
-                UserBrief(user_id=r[0], full_name=r[1], username=r[2], designation=r[3])
-                for r in (await self.db.execute(fw_stmt)).all()
-            ]
+            assigned_fws = fws_by_village.get(v_id, [])
 
-            # Verification status & submission details
             verif = verif_map.get(v_id)
             if verif and verif.status:
                 v_verif_status = verif.status
@@ -2055,8 +2114,8 @@ class CampaignService:
             else:
                 v_verif_status = "UNASSIGNED"
 
-            sub_user = await self.db.get(User, verif.submitted_by) if (verif and verif.submitted_by) else None
-            ver_user = await self.db.get(User, verif.verified_by) if (verif and verif.verified_by) else None
+            sub_name = verif_user_names.get(verif.submitted_by) if (verif and verif.submitted_by) else None
+            ver_name = verif_user_names.get(verif.verified_by) if (verif and verif.verified_by) else None
 
             village_items.append(
                 CampaignMonitoringVillageItem(
@@ -2076,11 +2135,11 @@ class CampaignService:
                     assigned_fws=assigned_fws,
                     verification_status=v_verif_status,
                     submitted_at=verif.submitted_at if verif else None,
-                    submitted_by_name=sub_user.full_name if sub_user else None,
+                    submitted_by_name=sub_name,
                     completion_notes=verif.completion_notes if verif else None,
                     evidence_photo_urls=verif.evidence_photo_urls if (verif and verif.evidence_photo_urls) else [],
                     verified_at=verif.verified_at if verif else None,
-                    verified_by_name=ver_user.full_name if ver_user else None,
+                    verified_by_name=ver_name,
                     verification_notes=verif.verification_notes if verif else None
                 )
             )

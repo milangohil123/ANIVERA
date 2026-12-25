@@ -530,25 +530,47 @@ class SuperAdminService:
             else:
                 sex_map["UNKNOWN"] += cnt
 
-        # 4. District-Wise Performance Ranking
+        # 4. District-Wise Performance Ranking (Independent pre-aggregated CTEs — zero Cartesian join fanout)
         dist_query = text("""
+            WITH active_villages AS (
+                SELECT v.id AS village_id, t.district_id
+                FROM villages v
+                JOIN talukas t ON t.id = v.taluka_id
+                WHERE v.active = true
+            ),
+            animal_agg AS (
+                SELECT av.district_id, COUNT(DISTINCT a.id) AS animal_count
+                FROM animals a
+                JOIN active_villages av ON av.village_id = a.village_id
+                GROUP BY av.district_id
+            ),
+            vax_agg AS (
+                SELECT av.district_id, COUNT(DISTINCT ae.event_id) AS vaccination_count
+                FROM animal_events ae
+                JOIN active_villages av ON av.village_id = ae.village_id
+                WHERE ae.event_type IN ('VACCINATION', 'VACCINATION_OFFLINE')
+                GROUP BY av.district_id
+            ),
+            disease_agg AS (
+                SELECT av.district_id, COUNT(DISTINCT dr.report_id) AS disease_count
+                FROM disease_reports dr
+                JOIN active_villages av ON av.village_id = dr.village_id
+                GROUP BY av.district_id
+            )
             SELECT
-                d.id as district_id,
+                d.id AS district_id,
                 d.name_en,
                 d.name_gu,
                 d.code,
-                COUNT(DISTINCT a.id) as animal_count,
-                COUNT(DISTINCT CASE WHEN ae.event_type IN ('VACCINATION', 'VACCINATION_OFFLINE') THEN ae.event_id ELSE NULL END) as vaccination_count,
-                COUNT(DISTINCT dr.report_id) as disease_count
+                COALESCE(aa.animal_count, 0) AS animal_count,
+                COALESCE(va.vaccination_count, 0) AS vaccination_count,
+                COALESCE(da.disease_count, 0) AS disease_count
             FROM districts d
-            LEFT JOIN talukas t ON t.district_id = d.id
-            LEFT JOIN villages v ON v.taluka_id = t.id AND v.active = true
-            LEFT JOIN animals a ON a.village_id = v.id
-            LEFT JOIN animal_events ae ON ae.village_id = v.id
-            LEFT JOIN disease_reports dr ON dr.village_id = v.id
+            LEFT JOIN animal_agg aa ON aa.district_id = d.id
+            LEFT JOIN vax_agg va ON va.district_id = d.id
+            LEFT JOIN disease_agg da ON da.district_id = d.id
             WHERE d.active = true
               AND NOT (d.code LIKE 'D_%' OR d.name_gu LIKE 'જી%' OR d.name_en IN ('ji', 'jji'))
-            GROUP BY d.id, d.name_en, d.name_gu, d.code
             ORDER BY vaccination_count DESC, animal_count DESC, d.name_en ASC
         """)
         dist_res = (await self.db.execute(dist_query)).mappings().all()

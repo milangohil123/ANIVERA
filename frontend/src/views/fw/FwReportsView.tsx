@@ -1,6 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
 import { StateView } from '../../components/common/StateView';
 import { useAuth } from '../../context/AuthContext';
@@ -14,19 +13,13 @@ import { offlineDb } from '../../db/offlineDb';
 import {
   BarChart3,
   Download,
-  Calendar,
-  Filter,
   Search,
   RotateCcw,
   Syringe,
   PawPrint,
   Activity,
   MapPin,
-  CheckCircle2,
-  FileSpreadsheet,
   AlertTriangle,
-  Clock,
-  Layers,
   TrendingUp,
 } from 'lucide-react';
 

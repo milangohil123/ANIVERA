@@ -185,8 +185,8 @@ export class SyncController {
       }
       try {
         const freshGrant = await this.requestOfflineGrant(apiBaseUrl, authToken, deviceInfo.deviceId);
-        deviceInfo.offlineGrant = freshGrant.offlineGrantToken;
-        deviceInfo.offlineValidUntil = freshGrant.validUntil;
+        deviceInfo.offlineGrant = freshGrant.offlineGrant;
+        deviceInfo.offlineValidUntil = freshGrant.expiresAt;
       } catch (grantErr) {
         console.warn('Could not acquire offline grant token; proceeding with authenticated token:', grantErr);
       }

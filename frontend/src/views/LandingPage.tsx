@@ -21,13 +21,11 @@ import {
   ChevronRight,
   Users,
 } from 'lucide-react';
-import { useTranslation } from '../i18n';
 import { LanguageSelector } from '../components/common/LanguageSelector';
 import { AnimatedCounter } from '../components/common/AnimatedCounter';
 
 export const LandingPage: React.FC = () => {
   const navigate = useNavigate();
-  const { t } = useTranslation();
 
   // Mobile menu toggle
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);

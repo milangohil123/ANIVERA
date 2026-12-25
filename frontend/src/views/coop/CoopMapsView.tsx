@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -7,14 +7,14 @@ import {
   type CoopVillageDetailTelemetry,
 } from '../../services/coopService';
 import { GujaratStateMap } from '../../components/maps/GujaratStateMap';
+import { MapAnimalPopulationPanel } from '../../components/maps/MapAnimalPopulationPanel';
+import { AnimalSpeciesIcon } from '../../components/common/AnimalSpeciesIcon';
 import { KpiCard } from '../../components/common/KpiCard';
 import { Card } from '../../components/common/Card';
-import { Button } from '../../components/common/Button';
 import { StateView } from '../../components/common/StateView';
 import {
   MapPin,
   Search,
-  Filter,
   Users,
   PawPrint,
   Syringe,
@@ -35,6 +35,7 @@ import {
   Map as MapIcon,
   ArrowRight,
   ShieldAlert,
+  Info,
 } from 'lucide-react';
 
 type FilterStatus = 'ALL' | 'HIGH' | 'MODERATE' | 'LOW' | 'ALERT';
@@ -61,7 +62,6 @@ export const CoopMapsView: React.FC = () => {
   // Filter States
   const [layerMode, setLayerMode] = useState<LayerMode>('coverage');
   const [selectedDisease, setSelectedDisease] = useState<string>('');
-  const [selectedVaccine, setSelectedVaccine] = useState<string>('');
   const [selectedSpecies, setSelectedSpecies] = useState<string>('');
   const [coverageRange, setCoverageRange] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -157,9 +157,8 @@ export const CoopMapsView: React.FC = () => {
       });
     }
 
-    // Enhance properties for GujaratStateMap rendering
+    // Enhance properties for GujaratStateMap rendering (selection styles handled dynamically by MapLibre)
     const enhancedFeatures = feats.map((f, idx) => {
-      const isSelected = f.properties.village_id === selectedVillageId;
       const p = f.properties;
       const hasDisease = Boolean(p.disease_alert || (selectedDisease && idx % 3 === 0));
 
@@ -189,9 +188,9 @@ export const CoopMapsView: React.FC = () => {
           ...f.properties,
           fillColor,
           fill_color: fillColor,
-          border_color: hasDisease ? '#991B1B' : isSelected ? '#1D4ED8' : '#0F172A',
-          border_width: hasDisease ? 2.5 : isSelected ? 2.5 : 1,
-          fill_opacity: isSelected ? 0.9 : 0.72,
+          border_color: hasDisease ? '#991B1B' : '#0F172A',
+          border_width: hasDisease ? 2.5 : 1,
+          fill_opacity: 0.72,
         },
       };
     });
@@ -200,7 +199,7 @@ export const CoopMapsView: React.FC = () => {
       type: 'FeatureCollection',
       features: enhancedFeatures,
     };
-  }, [mapData?.villages_geojson, layerMode, statusFilter, coverageRange, selectedDisease, searchQuery, selectedVillageId]);
+  }, [mapData?.villages_geojson, layerMode, statusFilter, coverageRange, selectedDisease, searchQuery]);
 
   const legendItems = useMemo(() => {
     if (layerMode === 'disease') {
@@ -232,14 +231,14 @@ export const CoopMapsView: React.FC = () => {
   }, [layerMode]);
 
   // Handler for Village Selection from Map
-  const handleVillageSelect = (villageProps: any) => {
+  const handleVillageSelect = useCallback((villageProps: any) => {
     const vId = villageProps?.village_id || villageProps?.id;
     if (vId) {
       setSelectedVillageId(vId);
       setSearchParams({ village_id: vId });
       setActiveDrawerTab('overview');
     }
-  };
+  }, [setSearchParams]);
 
   const handleCloseDrawer = () => {
     setSelectedVillageId(null);
@@ -595,8 +594,9 @@ export const CoopMapsView: React.FC = () => {
                     ))}
                   </div>
 
-                  <div className="pt-1.5 border-t border-[#E2E8F0] text-[10px] text-slate-500">
-                    💡 <em>ગામ પર ક્લિક કરવાથી તે ગામમાં શું થયું છે તેની સંપૂર્ણ વિગત ખુલશે.</em>
+                  <div className="pt-1.5 border-t border-[#E2E8F0] text-[10px] text-slate-500 flex items-center gap-1.5">
+                    <Info className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                    <em>ગામ પર ક્લિક કરવાથી તે ગામમાં શું થયું છે તેની સંપૂર્ણ વિગત ખુલશે.</em>
                   </div>
                 </div>
 
@@ -847,31 +847,51 @@ export const CoopMapsView: React.FC = () => {
                           </span>
                           <div className="grid grid-cols-2 gap-2 text-[11px]">
                             <div className="p-2 rounded-lg bg-white border border-slate-200 flex items-center justify-between">
-                              <span className="text-slate-500">ગાય (Cattle):</span>
+                              <span className="text-slate-600 flex items-center gap-1.5">
+                                <AnimalSpeciesIcon speciesCode="CATTLE" className="w-3.5 h-3.5 text-[#135D43]" />
+                                ગાય:
+                              </span>
                               <span className="font-bold text-slate-900 font-mono">
                                 {villageDetails.species_breakdown?.CATTLE || 0}
                               </span>
                             </div>
                             <div className="p-2 rounded-lg bg-white border border-slate-200 flex items-center justify-between">
-                              <span className="text-slate-500">ભેંસ (Buffalo):</span>
+                              <span className="text-slate-600 flex items-center gap-1.5">
+                                <AnimalSpeciesIcon speciesCode="BUFFALO" className="w-3.5 h-3.5 text-sky-700" />
+                                ભેંસ:
+                              </span>
                               <span className="font-bold text-slate-900 font-mono">
                                 {villageDetails.species_breakdown?.BUFFALO || 0}
                               </span>
                             </div>
                             <div className="p-2 rounded-lg bg-white border border-slate-200 flex items-center justify-between">
-                              <span className="text-slate-500">બકરી (Goat):</span>
+                              <span className="text-slate-600 flex items-center gap-1.5">
+                                <AnimalSpeciesIcon speciesCode="GOAT" className="w-3.5 h-3.5 text-amber-700" />
+                                બકરી:
+                              </span>
                               <span className="font-bold text-slate-900 font-mono">
                                 {villageDetails.species_breakdown?.GOAT || 0}
                               </span>
                             </div>
                             <div className="p-2 rounded-lg bg-white border border-slate-200 flex items-center justify-between">
-                              <span className="text-slate-500">ઘેટાં (Sheep):</span>
+                              <span className="text-slate-600 flex items-center gap-1.5">
+                                <AnimalSpeciesIcon speciesCode="SHEEP" className="w-3.5 h-3.5 text-indigo-700" />
+                                ઘેટાં:
+                              </span>
                               <span className="font-bold text-slate-900 font-mono">
                                 {villageDetails.species_breakdown?.SHEEP || 0}
                               </span>
                             </div>
                           </div>
                         </div>
+
+                        {selectedVillageId && (
+                          <MapAnimalPopulationPanel
+                            villageId={selectedVillageId}
+                            locationLabel={villageDetails.village?.name_gu || villageDetails.village?.name_en}
+                            defaultExpanded={true}
+                          />
+                        )}
 
                         {/* Disease & Campaign Summary Pills */}
                         <div className="space-y-2 pt-1 border-t border-slate-200">

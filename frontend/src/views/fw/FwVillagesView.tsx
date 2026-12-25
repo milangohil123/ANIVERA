@@ -1,6 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
 import { StateView } from '../../components/common/StateView';
 import { Modal } from '../../components/common/Modal';
@@ -18,15 +17,8 @@ import {
   Megaphone,
   Search,
   RotateCcw,
-  ArrowRight,
-  ChevronRight,
-  CheckCircle2,
-  AlertCircle,
-  ExternalLink,
   Layers,
   Activity,
-  Calendar,
-  Building,
 } from 'lucide-react';
 
 interface VillageTelemetry {
@@ -41,7 +33,7 @@ interface VillageTelemetry {
 
 export const FwVillagesView: React.FC = () => {
   const navigate = useNavigate();
-  const { apiBaseUrl, session } = useAuth();
+  const { apiBaseUrl } = useAuth();
 
   const [villages, setVillages] = useState<FWVillageItem[]>([]);
   const [telemetryMap, setTelemetryMap] = useState<Record<string, VillageTelemetry>>({});
@@ -430,7 +422,7 @@ export const FwVillagesView: React.FC = () => {
                     પશુપાલકો
                   </button>
                   <button
-                    onClick={() => setSelectedVillageDetail({ village, ...telemetry })}
+                    onClick={() => setSelectedVillageDetail({ ...telemetry, village })}
                     className="flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-slate-50 text-slate-700 border border-slate-200 hover:bg-slate-100 transition-colors"
                   >
                     <Activity className="w-3.5 h-3.5" />

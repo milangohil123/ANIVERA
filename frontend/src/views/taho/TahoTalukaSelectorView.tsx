@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { MapPin, Building, ChevronRight, ShieldCheck, Layers, Users, Home } from 'lucide-react';
+import { MapPin, Building, ChevronRight, ShieldCheck, Layers, Home } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { adminService } from '../../services/adminService';
 import { Card } from '../../components/common/Card';

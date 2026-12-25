@@ -17,10 +17,7 @@ import {
   MapPin,
   CheckCircle2,
   AlertCircle,
-  X,
   PawPrint,
-  ShieldCheck,
-  Calendar,
   ChevronRight,
   Filter,
 } from 'lucide-react';
@@ -47,7 +44,6 @@ export const VoFarmersView: React.FC = () => {
 
   // Detail Modal
   const [selectedFarmer, setSelectedFarmer] = useState<any | null>(null);
-  const [isLoadingDetail, setIsLoadingDetail] = useState(false);
 
   // Assisted Registration Modal
   const [isRegisterOpen, setIsRegisterOpen] = useState(false);
@@ -98,14 +94,11 @@ export const VoFarmersView: React.FC = () => {
   };
 
   const handleViewFarmer = async (farmer: FarmerItem) => {
-    setIsLoadingDetail(true);
     try {
       const detail = await voService.getFarmer(apiBaseUrl, farmer.id);
       setSelectedFarmer(detail);
     } catch (e: any) {
       alert(e.message || 'ખેડૂત વિગત મેળવવામાં ભૂલ આવી.');
-    } finally {
-      setIsLoadingDetail(false);
     }
   };
 

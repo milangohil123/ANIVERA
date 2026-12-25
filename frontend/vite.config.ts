@@ -122,8 +122,8 @@ function ensurePngIcon(filePath: string, width: number, height: number, force = 
 
 const publicDir = path.resolve(__dirname, 'public');
 try {
-  ensurePngIcon(path.join(publicDir, 'pwa-192x192.png'), 192, 192, true);
-  ensurePngIcon(path.join(publicDir, 'pwa-512x512.png'), 512, 512, true);
+  ensurePngIcon(path.join(publicDir, 'pwa-192x192.png'), 192, 192, false);
+  ensurePngIcon(path.join(publicDir, 'pwa-512x512.png'), 512, 512, false);
 
   const imagesDir = path.join(publicDir, 'images');
   fs.mkdirSync(imagesDir, { recursive: true });
@@ -144,7 +144,7 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       devOptions: {
-        enabled: true,
+        enabled: process.env.VITE_PWA_DEV === 'true',
         type: 'module',
       },
       includeAssets: [
@@ -272,6 +272,14 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: path.resolve(__dirname, 'index.html'),
+      },
+      output: {
+        manualChunks: {
+          'vendor-react': ['react', 'react-dom', 'react-router-dom', '@tanstack/react-query'],
+          'vendor-maplibre': ['maplibre-gl'],
+          'vendor-offline': ['dexie'],
+          'vendor-qr': ['html5-qrcode'],
+        },
       },
     },
   },

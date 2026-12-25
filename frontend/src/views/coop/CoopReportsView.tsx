@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { KpiCard } from '../../components/common/KpiCard';
-import { Button } from '../../components/common/Button';
 import { StateView } from '../../components/common/StateView';
 import { coopService } from '../../services/coopService';
 import {

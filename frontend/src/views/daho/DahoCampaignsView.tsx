@@ -28,7 +28,6 @@ import {
   AlertCircle,
   Search,
   Eye,
-  Users,
   Building,
   Clock,
   UserPlus,
@@ -102,8 +101,8 @@ export const DahoCampaignsView: React.FC = () => {
   const [endDate, setEndDate] = useState('');
   const [targetCount, setTargetCount] = useState<string>('500');
   const [notes, setNotes] = useState('');
-  const [isRecurringSchedule, setIsRecurringSchedule] = useState<boolean>(true);
-  const [intervalMonths, setIntervalMonths] = useState<string>('6');
+  const isRecurringSchedule = true;
+  const intervalMonths = '6';
 
   // Animal Category (Species) Selection - Default select Cow & Buffalo
   const [selectedSpecies, setSelectedSpecies] = useState<string[]>(['CATTLE', 'BUFFALO']);
@@ -118,7 +117,6 @@ export const DahoCampaignsView: React.FC = () => {
   const [isMonitoringModalOpen, setIsMonitoringModalOpen] = useState(false);
   const [selectedCampaignForMonitoring, setSelectedCampaignForMonitoring] = useState<CampaignItem | null>(null);
   const [monitoringData, setMonitoringData] = useState<CampaignMonitoringData | null>(null);
-  const [isLoadingMonitoring, setIsLoadingMonitoring] = useState(false);
 
   // DAHO Staff Assignment Modal State
   const [isAssignStaffModalOpen, setIsAssignStaffModalOpen] = useState(false);
@@ -420,7 +418,6 @@ export const DahoCampaignsView: React.FC = () => {
   const handleOpenMonitoring = async (campaign: CampaignItem) => {
     setSelectedCampaignForMonitoring(campaign);
     setIsMonitoringModalOpen(true);
-    setIsLoadingMonitoring(true);
     try {
       const data = await dahoOpsService.getCampaignMonitoring(apiBaseUrl, campaign.id);
       setMonitoringData(data);
@@ -429,8 +426,6 @@ export const DahoCampaignsView: React.FC = () => {
         type: 'error',
         message: err instanceof Error ? err.message : 'મોનિટરિંગ ડેટા મેળવવામાં નિષ્ફળ.',
       });
-    } finally {
-      setIsLoadingMonitoring(false);
     }
   };
 

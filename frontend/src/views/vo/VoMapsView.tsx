@@ -34,7 +34,16 @@ export const VoMapsView: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [gpsStatus, setGpsStatus] = useState<{ state: 'IDLE' | 'DETECTING' | 'LIVE' | 'UNAVAILABLE'; message?: string }>({ state: 'IDLE' });
   const isInitialLoadDoneRef = useRef(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const loadLayers = useCallback(async (isSilent = false) => {
     if (!token) return;
@@ -58,42 +67,61 @@ export const VoMapsView: React.FC = () => {
         })),
       ]);
 
-      let workers: LiveFieldWorkerItem[] = fwData.field_workers || [];
+      const workers: LiveFieldWorkerItem[] = fwData.field_workers || [];
       const currentUserId = session?.user?.id;
 
-      // Automatically refresh and broadcast fresh live device coordinates for Field Worker
-      if (isFw && typeof navigator !== 'undefined' && navigator.geolocation) {
-        try {
-          const liveCoords = await locationTrackingService.getDeviceCoordinates();
-          workers = workers.map((w: LiveFieldWorkerItem) => {
-            if (w.fw_user_id === currentUserId) {
-              return {
-                ...w,
-                last_known_latitude: liveCoords.latitude,
-                last_known_longitude: liveCoords.longitude,
-                freshness: 'FRESH',
-                duty_status: 'ACTIVE',
-                last_location_update: new Date().toISOString(),
-              };
-            }
-            return w;
-          });
-          locationTrackingService.broadcastLocation(apiBaseUrl, liveCoords).catch(() => {});
-        } catch (gpsErr) {
-          console.debug('Live GPS auto-detection notice on map load:', gpsErr);
-        }
+      // Render map layers and DB field workers IMMEDIATELY without blocking on GPS acquisition
+      if (isMountedRef.current) {
+        setLayerData(data);
+        setLiveFieldWorkers(workers);
+        isInitialLoadDoneRef.current = true;
+        setIsLoading(false);
+        setIsRefreshing(false);
       }
 
-      setLayerData(data);
-      setLiveFieldWorkers(workers);
-      isInitialLoadDoneRef.current = true;
+      // Acquire fresh live GPS coordinates asynchronously in the background for FW
+      if (isFw && typeof navigator !== 'undefined' && navigator.geolocation) {
+        setGpsStatus({ state: 'DETECTING', message: 'લાઇવ GPS સ્થાન શોધી રહ્યું છે...' });
+        locationTrackingService
+          .getDeviceCoordinates()
+          .then((liveCoords) => {
+            if (!isMountedRef.current) return;
+            setGpsStatus({ state: 'LIVE', message: 'તાજું GPS સ્થાન સક્રિય' });
+            setLiveFieldWorkers((prev) =>
+              prev.map((w: LiveFieldWorkerItem) =>
+                w.fw_user_id === currentUserId
+                  ? {
+                      ...w,
+                      last_known_latitude: liveCoords.latitude,
+                      last_known_longitude: liveCoords.longitude,
+                      freshness: 'FRESH',
+                      duty_status: 'ACTIVE',
+                      last_location_update: new Date().toISOString(),
+                    }
+                  : w
+              )
+            );
+            locationTrackingService.broadcastLocation(apiBaseUrl, liveCoords).catch(() => {});
+          })
+          .catch((gpsErr) => {
+            if (!isMountedRef.current) return;
+            setGpsStatus({
+              state: 'UNAVAILABLE',
+              message: gpsErr instanceof Error ? gpsErr.message : 'GPS ઉપલબ્ધ નથી',
+            });
+          });
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'નકશા ડેટા લોડ કરવામાં નિષ્ફળ.');
+      if (isMountedRef.current) {
+        setError(err instanceof Error ? err.message : 'નકશા ડેટા લોડ કરવામાં નિષ્ફળ.');
+      }
     } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
+      if (isMountedRef.current) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
     }
-  }, [apiBaseUrl, token]);
+  }, [apiBaseUrl, token, isFw, session?.user?.id]);
 
   useEffect(() => {
     loadLayers(false);
@@ -142,6 +170,16 @@ export const VoMapsView: React.FC = () => {
               <span>
                 {liveFieldWorkers.filter((f) => f.duty_status === 'ACTIVE').length} ક્ષેત્રીય કાર્યકર લાઇવ
               </span>
+            </span>
+          )}
+          {gpsStatus.state === 'DETECTING' && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-sky-50 text-sky-700 border border-sky-200">
+              {gpsStatus.message}
+            </span>
+          )}
+          {gpsStatus.state === 'UNAVAILABLE' && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200" title={gpsStatus.message}>
+              GPS અનુપલબ્ધ
             </span>
           )}
         </div>

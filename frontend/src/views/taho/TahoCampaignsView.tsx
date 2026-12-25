@@ -8,7 +8,6 @@ import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
 import { Modal } from '../../components/common/Modal';
 import { FormField } from '../../components/common/FormField';
-import { StateView } from '../../components/common/StateView';
 import { StatusChip } from '../../components/common/StatusChip';
 import { transliterateToGujarati } from '../../utils/transliterateGujarati';
 import {
@@ -22,7 +21,6 @@ import {
   Eye,
   CheckCircle2,
   UserPlus,
-  Users,
 } from 'lucide-react';
 
 export const TahoCampaignsView: React.FC = () => {
@@ -52,7 +50,6 @@ export const TahoCampaignsView: React.FC = () => {
   const [isMonitoringModalOpen, setIsMonitoringModalOpen] = useState(false);
   const [selectedCampaignForMonitoring, setSelectedCampaignForMonitoring] = useState<any | null>(null);
   const [monitoringData, setMonitoringData] = useState<CampaignMonitoringData | null>(null);
-  const [isLoadingMonitoring, setIsLoadingMonitoring] = useState(false);
 
   // Staff Assignment Modal State
   const [isAssignStaffModalOpen, setIsAssignStaffModalOpen] = useState(false);
@@ -188,15 +185,12 @@ export const TahoCampaignsView: React.FC = () => {
   const handleOpenMonitoring = async (camp: any) => {
     setSelectedCampaignForMonitoring(camp);
     setIsMonitoringModalOpen(true);
-    setIsLoadingMonitoring(true);
     try {
       const data = await dahoOpsService.getCampaignMonitoring(apiBaseUrl, camp.id);
       setMonitoringData(data);
     } catch (e: any) {
       console.warn('Could not load campaign monitoring:', e);
       setMonitoringData(null);
-    } finally {
-      setIsLoadingMonitoring(false);
     }
   };
 

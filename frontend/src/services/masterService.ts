@@ -3,6 +3,7 @@
  */
 import { authService } from './authService';
 import { apiCache } from '../utils/apiCache';
+import { invalidateCacheForMutation } from '../lib/queryClient';
 
 async function authFetch(apiBaseUrl: string, path: string, options: RequestInit = {}): Promise<Response> {
   const method = (options.method || 'GET').toUpperCase();
@@ -33,10 +34,24 @@ async function authFetch(apiBaseUrl: string, path: string, options: RequestInit 
   }
 
   if (isMutation && res.ok) {
-    apiCache.invalidate();
+    invalidateCacheForMutation(path);
   }
 
   return res;
+}
+
+async function cachedMasterGet<T>(apiBaseUrl: string, path: string, errMsg: string): Promise<T> {
+  const session = authService.getSession();
+  const userPrefix = session?.user?.id || 'guest';
+  return apiCache.fetchWithCache<T>(
+    `${apiBaseUrl}${path}`,
+    async () => {
+      const res = await authFetch(apiBaseUrl, path);
+      if (!res.ok) throw new Error(errMsg);
+      return res.json();
+    },
+    { ttlMs: 120000, userTokenPrefix: userPrefix }
+  );
 }
 
 export interface SpeciesItem {
@@ -115,24 +130,18 @@ export const masterService = {
   // Overview & Mapping
   // -------------------------------------------------------------------------
   async getOverview(apiBaseUrl: string): Promise<MasterOverview> {
-    const res = await authFetch(apiBaseUrl, '/api/v1/master/overview');
-    if (!res.ok) throw new Error('માસ્ટર આંકડા મેળવવામાં નિષ્ફળ');
-    return res.json();
+    return cachedMasterGet<MasterOverview>(apiBaseUrl, '/api/v1/master/overview', 'માસ્ટર આંકડા મેળવવામાં નિષ્ફળ');
   },
 
   async getMapping(apiBaseUrl: string, activeOnly: boolean = false): Promise<DiseaseVaccineMappingItem[]> {
-    const res = await authFetch(apiBaseUrl, `/api/v1/master/mapping?active_only=${activeOnly}`);
-    if (!res.ok) throw new Error('રોગ અને રસી મેપિંગ મેળવવામાં નિષ્ફળ');
-    return res.json();
+    return cachedMasterGet<DiseaseVaccineMappingItem[]>(apiBaseUrl, `/api/v1/master/mapping?active_only=${activeOnly}`, 'રોગ અને રસી મેપિંગ મેળવવામાં નિષ્ફળ');
   },
 
   // -------------------------------------------------------------------------
   // Species
   // -------------------------------------------------------------------------
   async listSpecies(apiBaseUrl: string, activeOnly: boolean = false): Promise<SpeciesItem[]> {
-    const res = await authFetch(apiBaseUrl, `/api/v1/master/species?active_only=${activeOnly}`);
-    if (!res.ok) throw new Error('પશુ પ્રજાતિઓની યાદી મેળવવામાં નિષ્ફળ');
-    return res.json();
+    return cachedMasterGet<SpeciesItem[]>(apiBaseUrl, `/api/v1/master/species?active_only=${activeOnly}`, 'પશુ પ્રજાતિઓની યાદી મેળવવામાં નિષ્ફળ');
   },
 
   async createSpecies(apiBaseUrl: string, data: Partial<SpeciesItem>): Promise<SpeciesItem> {
@@ -188,9 +197,7 @@ export const masterService = {
     const q = new URLSearchParams();
     if (activeOnly) q.append('active_only', 'true');
     if (speciesCode) q.append('species_code', speciesCode);
-    const res = await authFetch(apiBaseUrl, `/api/v1/master/diseases?${q.toString()}`);
-    if (!res.ok) throw new Error('રોગ માસ્ટર યાદી મેળવવામાં નિષ્ફળ');
-    return res.json();
+    return cachedMasterGet<DiseaseItem[]>(apiBaseUrl, `/api/v1/master/diseases?${q.toString()}`, 'રોગ માસ્ટર યાદી મેળવવામાં નિષ્ફળ');
   },
 
   async createDisease(apiBaseUrl: string, data: Partial<DiseaseItem>): Promise<DiseaseItem> {
@@ -252,9 +259,7 @@ export const masterService = {
     if (params?.speciesCode) q.append('species_code', params.speciesCode);
     if (params?.verificationStatus) q.append('verification_status', params.verificationStatus);
 
-    const res = await authFetch(apiBaseUrl, `/api/v1/master/vaccines?${q.toString()}`);
-    if (!res.ok) throw new Error('રસી માસ્ટર યાદી મેળવવામાં નિષ્ફળ');
-    return res.json();
+    return cachedMasterGet<VaccineItem[]>(apiBaseUrl, `/api/v1/master/vaccines?${q.toString()}`, 'રસી માસ્ટર યાદી મેળવવામાં નિષ્ફળ');
   },
 
   async createVaccine(apiBaseUrl: string, data: Partial<VaccineItem>): Promise<VaccineItem> {

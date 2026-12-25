@@ -12,7 +12,6 @@ import {
   MapPin,
   Users,
   PawPrint,
-  Syringe,
   Layers,
   RotateCcw,
   AlertTriangle,
@@ -22,13 +21,9 @@ import {
   Activity,
   CheckCircle2,
   Clock,
-  Sparkles,
-  Trash2,
-  ShieldAlert,
   ArrowUpRight,
   ArrowRight,
   BarChart3,
-  Calendar,
 } from 'lucide-react';
 
 export const TahoDashboard: React.FC = () => {
@@ -40,8 +35,6 @@ export const TahoDashboard: React.FC = () => {
   const [selectedVillage, setSelectedVillage] = useState<any | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [isSeedingDemo, setIsSeedingDemo] = useState(false);
-  const [isResettingDemo, setIsResettingDemo] = useState(false);
   const [actionMessage, setActionMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 
   const loadData = async () => {
@@ -78,36 +71,6 @@ export const TahoDashboard: React.FC = () => {
     }
     loadData();
   }, [apiBaseUrl, selectedTalukaId, assignedTalukas.length]);
-
-  const handleSeedDemo = async () => {
-    if (!window.confirm('શું તમે તાલુકા માટે ૨ ડેમો રેકોર્ડ્સ (VO, FW, ઝુંબેશ, ખેડૂત, પશુઓ અને રસીકરણ) લોડ કરવા માંગો છો? આ રેકોર્ડ્સ [DEMO] તરીકે ચિહ્નિત થશે.')) return;
-    setIsSeedingDemo(true);
-    setActionMessage(null);
-    try {
-      const res = await adminService.seedTahoDemoData(apiBaseUrl);
-      setActionMessage({ text: res.message || 'ડેમો ડેટા સફળતાપૂર્વક લોડ થયો.', type: 'success' });
-      await loadData();
-    } catch (err: any) {
-      setActionMessage({ text: err?.message || 'ડેમો ડેટા લોડ કરવામાં નિષ્ફળ.', type: 'error' });
-    } finally {
-      setIsSeedingDemo(false);
-    }
-  };
-
-  const handleResetDemo = async () => {
-    if (!window.confirm('શું તમે તમામ ડેમો રેકોર્ડ્સ [DEMO] દૂર કરવા માંગો છો?')) return;
-    setIsResettingDemo(true);
-    setActionMessage(null);
-    try {
-      const res = await adminService.resetTahoDemoData(apiBaseUrl);
-      setActionMessage({ text: res.message || 'ડેમો ડેટા સફળતાપૂર્વક દૂર કરાયો.', type: 'success' });
-      await loadData();
-    } catch (err: any) {
-      setActionMessage({ text: err?.message || 'ડેમો ડેટા રીસેટ કરવામાં નિષ્ફળ.', type: 'error' });
-    } finally {
-      setIsResettingDemo(false);
-    }
-  };
 
   const talukaNameGu = overview?.taluka_name_gu || (overview?.taluka_name_en ? transliterateToGujarati(overview.taluka_name_en) : 'તાલુકો');
   const districtNameGu = overview?.district_name_gu || (overview?.district_name_en ? transliterateToGujarati(overview.district_name_en) : 'જિલ્લો');
@@ -169,9 +132,6 @@ export const TahoDashboard: React.FC = () => {
   const villageCoverage = charts.village_coverage || [];
   const speciesDist = charts.species_distribution || [];
   const vaccineDist = charts.vaccine_breakdown || [];
-  const dailyTrends = charts.daily_trends || [];
-  const diseaseBreakdown = charts.disease_breakdown || [];
-  const staffPerf = charts.staff_performance || { vos: [], fws: [] };
 
   return (
     <div className="space-y-5 max-w-7xl mx-auto pb-12 font-body text-slate-800 animate-fade-in">

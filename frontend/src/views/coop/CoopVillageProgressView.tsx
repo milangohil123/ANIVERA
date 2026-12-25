@@ -16,7 +16,6 @@ import {
   MapPin,
   Search,
   X,
-  PawPrint,
   Syringe,
   AlertTriangle,
   Tent,
@@ -25,7 +24,6 @@ import {
   ChevronRight,
   ArrowRight,
   CheckCircle2,
-  Users,
 } from 'lucide-react';
 import { reportService } from '../../services/reportService';
 

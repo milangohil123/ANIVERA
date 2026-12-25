@@ -2,6 +2,7 @@
  * PashuRakshak Inference & Analytics API Service Layer
  * Interfaces strictly with PostgreSQL-backed /api/v1/analytics endpoints.
  */
+import { cachedJsonFetch } from './adminService';
 
 export interface AnalyticsMetadata {
   districts: Array<{ id: string; code: string; name_en: string; name_gu: string }>;
@@ -164,72 +165,37 @@ function buildQueryString(params: Record<string, any>): string {
 }
 
 export const analyticsService = {
-  async getMetadata(apiBaseUrl: string, token: string): Promise<AnalyticsMetadata> {
-    const res = await fetch(`${apiBaseUrl}/api/v1/analytics/metadata`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-    });
-    if (!res.ok) {
-      // Fallback attempt to /reports/analytics/metadata
-      const res2 = await fetch(`${apiBaseUrl}/api/v1/reports/analytics/metadata`, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-      });
-      if (!res2.ok) throw new Error('Failed to load analytics metadata');
-      return res2.json();
+  async getMetadata(apiBaseUrl: string, _token: string): Promise<AnalyticsMetadata> {
+    try {
+      return await cachedJsonFetch<AnalyticsMetadata>(apiBaseUrl, `/api/v1/analytics/metadata`, {}, 120000);
+    } catch {
+      return cachedJsonFetch<AnalyticsMetadata>(apiBaseUrl, `/api/v1/reports/analytics/metadata`, {}, 120000);
     }
-    return res.json();
   },
 
   async getVaccinationAnalytics(
     apiBaseUrl: string,
-    token: string,
+    _token: string,
     params: VaccinationAnalyticsParams = {}
   ): Promise<VaccinationAnalyticsResponse> {
     const qs = buildQueryString(params);
-    let res = await fetch(`${apiBaseUrl}/api/v1/analytics/vaccination${qs}`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-    });
-    if (!res.ok) {
-      res = await fetch(`${apiBaseUrl}/api/v1/reports/analytics/vaccination${qs}`, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-      });
-      if (!res.ok) throw new Error('Failed to load vaccination analytics');
+    try {
+      return await cachedJsonFetch<VaccinationAnalyticsResponse>(apiBaseUrl, `/api/v1/analytics/vaccination${qs}`, {}, 30000);
+    } catch {
+      return cachedJsonFetch<VaccinationAnalyticsResponse>(apiBaseUrl, `/api/v1/reports/analytics/vaccination${qs}`, {}, 30000);
     }
-    return res.json();
   },
 
   async getDiseaseAnalytics(
     apiBaseUrl: string,
-    token: string,
+    _token: string,
     params: DiseaseAnalyticsParams = {}
   ): Promise<DiseaseAnalyticsResponse> {
     const qs = buildQueryString(params);
-    let res = await fetch(`${apiBaseUrl}/api/v1/analytics/disease${qs}`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-    });
-    if (!res.ok) {
-      res = await fetch(`${apiBaseUrl}/api/v1/reports/analytics/disease${qs}`, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-      });
-      if (!res.ok) throw new Error('Failed to load disease surveillance analytics');
+    try {
+      return await cachedJsonFetch<DiseaseAnalyticsResponse>(apiBaseUrl, `/api/v1/analytics/disease${qs}`, {}, 30000);
+    } catch {
+      return cachedJsonFetch<DiseaseAnalyticsResponse>(apiBaseUrl, `/api/v1/reports/analytics/disease${qs}`, {}, 30000);
     }
-    return res.json();
   },
 };

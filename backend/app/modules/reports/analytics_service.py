@@ -334,89 +334,123 @@ class AnalyticsService:
                 eligible_by_district[dist_id] = eligible_by_district.get(dist_id, 0) + cnt
 
         # ---------------------------------------------------------------------
-        # B. Vaccinated Livestock Query (AnimalEvent + VaccinationDetail)
+        # B. Vaccinated Livestock SQL Aggregations (AnimalEvent + VaccinationDetail)
         # ---------------------------------------------------------------------
-        vax_event_stmt = (
+        vax_conditions = [
+            AnimalEvent.event_type == "VACCINATION",
+            AnimalEvent.event_date >= effective_start,
+            AnimalEvent.event_date <= effective_end,
+            Animal.status == "ACTIVE",
+            *village_filters,
+        ]
+        if programme_code:
+            vax_conditions.append(VaccinationDetail.programme_code == programme_code)
+        if species_codes:
+            vax_conditions.append(Animal.species_code.in_(species_codes))
+        if scope_info["farmer_ids"]:
+            vax_conditions.append(Animal.farmer_id.in_(scope_info["farmer_ids"]))
+
+        # 1. Overall deduplicated vaccinated animals & total doses administered
+        vax_kpi_stmt = (
             select(
-                AnimalEvent.animal_id,
-                AnimalEvent.event_date,
-                VaccinationDetail.programme_code,
-                Animal.species_code,
-                Village.district_id,
-                District.name_gu.label("district_name_gu"),
-                District.name_en.label("district_name_en")
+                func.count(distinct(AnimalEvent.animal_id)).label("unique_animals"),
+                func.count(AnimalEvent.event_id).label("total_doses"),
             )
+            .select_from(AnimalEvent)
+            .join(VaccinationDetail, VaccinationDetail.event_id == AnimalEvent.event_id)
+            .join(Animal, Animal.id == AnimalEvent.animal_id)
+            .join(Village, Village.id == AnimalEvent.village_id)
+            .where(*vax_conditions)
+        )
+        vax_kpi_row = (await self.db.execute(vax_kpi_stmt)).first()
+        vaccinated_animals_count = int(vax_kpi_row[0] or 0) if vax_kpi_row else 0
+        total_doses_administered = int(vax_kpi_row[1] or 0) if vax_kpi_row else 0
+
+        pending_animals_count = max(0, total_eligible_animals - vaccinated_animals_count)
+        coverage_pct = round((vaccinated_animals_count / total_eligible_animals * 100), 1) if total_eligible_animals > 0 else 0.0
+
+        # 2. Programme-wise SQL aggregation
+        vax_prog_stmt = (
+            select(
+                VaccinationDetail.programme_code,
+                func.count(distinct(AnimalEvent.animal_id)),
+            )
+            .select_from(AnimalEvent)
+            .join(VaccinationDetail, VaccinationDetail.event_id == AnimalEvent.event_id)
+            .join(Animal, Animal.id == AnimalEvent.animal_id)
+            .join(Village, Village.id == AnimalEvent.village_id)
+            .where(*vax_conditions)
+            .group_by(VaccinationDetail.programme_code)
+        )
+        vax_prog_rows = (await self.db.execute(vax_prog_stmt)).all()
+
+        # 3. Species-wise SQL aggregation
+        vax_sp_stmt = (
+            select(
+                Animal.species_code,
+                func.count(distinct(AnimalEvent.animal_id)),
+            )
+            .select_from(AnimalEvent)
+            .join(VaccinationDetail, VaccinationDetail.event_id == AnimalEvent.event_id)
+            .join(Animal, Animal.id == AnimalEvent.animal_id)
+            .join(Village, Village.id == AnimalEvent.village_id)
+            .where(*vax_conditions)
+            .group_by(Animal.species_code)
+        )
+        vax_by_species: Dict[str, int] = dict((await self.db.execute(vax_sp_stmt)).all())
+
+        # 4. District-wise SQL aggregation
+        vax_dist_stmt = (
+            select(
+                Village.district_id,
+                District.name_gu,
+                District.name_en,
+                func.count(distinct(AnimalEvent.animal_id)),
+            )
+            .select_from(AnimalEvent)
             .join(VaccinationDetail, VaccinationDetail.event_id == AnimalEvent.event_id)
             .join(Animal, Animal.id == AnimalEvent.animal_id)
             .join(Village, Village.id == AnimalEvent.village_id)
             .outerjoin(District, District.id == Village.district_id)
-            .where(
-                AnimalEvent.event_type == "VACCINATION",
-                AnimalEvent.event_date >= effective_start,
-                AnimalEvent.event_date <= effective_end,
-                Animal.status == "ACTIVE",
-                *village_filters
-            )
+            .where(*vax_conditions, Village.district_id.isnot(None))
+            .group_by(Village.district_id, District.name_gu, District.name_en)
         )
-
-        if programme_code:
-            vax_event_stmt = vax_event_stmt.where(VaccinationDetail.programme_code == programme_code)
-        if species_codes:
-            vax_event_stmt = vax_event_stmt.where(Animal.species_code.in_(species_codes))
-        if scope_info["farmer_ids"]:
-            vax_event_stmt = vax_event_stmt.where(Animal.farmer_id.in_(scope_info["farmer_ids"]))
-
-        vax_rows = (await self.db.execute(vax_event_stmt)).fetchall()
-
-        # Aggregation buckets (strictly deduplicated unique animals vaccinated)
-        unique_vaccinated_animals: Set[uuid.UUID] = set()
-        vax_by_programme: Dict[str, Set[uuid.UUID]] = {}
-        vax_by_species: Dict[str, Set[uuid.UUID]] = {}
         vax_by_district: Dict[uuid.UUID, Dict[str, Any]] = {}
-        vax_by_date: Dict[str, int] = {}
+        for d_id, d_name_gu, d_name_en, v_cnt in (await self.db.execute(vax_dist_stmt)).all():
+            vax_by_district[d_id] = {
+                "district_id": str(d_id),
+                "district_name_gu": d_name_gu or "અજ્ઞાત જિલ્લો",
+                "district_name_en": d_name_en or "District",
+                "vaccinated_count": int(v_cnt or 0),
+            }
 
-        total_doses_administered = len(vax_rows)
-
-        for a_id, ev_date, prog, sp, d_id, d_name_gu, d_name_en in vax_rows:
-            unique_vaccinated_animals.add(a_id)
-
-            # Programme breakdown
-            if prog not in vax_by_programme:
-                vax_by_programme[prog] = set()
-            vax_by_programme[prog].add(a_id)
-
-            # Species breakdown
-            if sp not in vax_by_species:
-                vax_by_species[sp] = set()
-            vax_by_species[sp].add(a_id)
-
-            # District breakdown
-            if d_id:
-                if d_id not in vax_by_district:
-                    vax_by_district[d_id] = {
-                        "district_id": str(d_id),
-                        "district_name_gu": d_name_gu or "અજ્ઞાત જિલ્લો",
-                        "district_name_en": d_name_en or "District",
-                        "vaccinated_animals": set(),
-                    }
-                vax_by_district[d_id]["vaccinated_animals"].add(a_id)
-
-            # Date trend
-            d_str = ev_date.isoformat()
-            vax_by_date[d_str] = vax_by_date.get(d_str, 0) + 1
-
-        vaccinated_animals_count = len(unique_vaccinated_animals)
-        pending_animals_count = max(0, total_eligible_animals - vaccinated_animals_count)
-        coverage_pct = round((vaccinated_animals_count / total_eligible_animals * 100), 1) if total_eligible_animals > 0 else 0.0
+        # 5. Date trend SQL aggregation
+        vax_date_stmt = (
+            select(
+                AnimalEvent.event_date,
+                func.count(AnimalEvent.event_id),
+            )
+            .select_from(AnimalEvent)
+            .join(VaccinationDetail, VaccinationDetail.event_id == AnimalEvent.event_id)
+            .join(Animal, Animal.id == AnimalEvent.animal_id)
+            .join(Village, Village.id == AnimalEvent.village_id)
+            .where(*vax_conditions)
+            .group_by(AnimalEvent.event_date)
+            .order_by(AnimalEvent.event_date)
+        )
+        vax_by_date: Dict[str, int] = {
+            ev_date.isoformat(): int(cnt or 0)
+            for ev_date, cnt in (await self.db.execute(vax_date_stmt)).all()
+            if ev_date is not None
+        }
 
         # Distinct programmes available in scope
         prog_count_res = await self.db.execute(select(func.count(distinct(VaccinationDetail.programme_code))))
-        total_programmes_count = prog_count_res.scalar() or len(vax_by_programme) or 1
+        total_programmes_count = prog_count_res.scalar() or len(vax_prog_rows) or 1
 
         # ---------------------------------------------------------------------
         # C. Construct Graphs Telemetry
         # ---------------------------------------------------------------------
-        # 1. Overall Coverage Breakdown
         coverage_graph = {
             "eligible": total_eligible_animals,
             "vaccinated": vaccinated_animals_count,
@@ -425,26 +459,22 @@ class AnalyticsService:
             "total_doses": total_doses_administered,
         }
 
-        # 2. Programme-wise Progress Graph
         programme_progress = []
-        for p_code, a_set in vax_by_programme.items():
-            v_cnt = len(a_set)
-            # Estimate target from total eligible
-            t_cnt = total_eligible_animals if total_eligible_animals > 0 else v_cnt
-            p_cov = round((v_cnt / t_cnt * 100), 1) if t_cnt > 0 else 0.0
+        for p_code, v_cnt in vax_prog_rows:
+            v_cnt_int = int(v_cnt or 0)
+            t_cnt = total_eligible_animals if total_eligible_animals > 0 else v_cnt_int
+            p_cov = round((v_cnt_int / t_cnt * 100), 1) if t_cnt > 0 else 0.0
             programme_progress.append({
                 "programme_code": p_code,
                 "programme_name": p_code,
-                "vaccinated_count": v_cnt,
-                "pending_count": max(0, t_cnt - v_cnt),
+                "vaccinated_count": v_cnt_int,
+                "pending_count": max(0, t_cnt - v_cnt_int),
                 "total_target": t_cnt,
                 "coverage_pct": p_cov,
             })
         programme_progress.sort(key=lambda x: x["vaccinated_count"], reverse=True)
 
-        # 3. District-wise Comparison
         district_comparison = []
-        # Include all districts in scope even if zero vaccinations
         target_dist_ids = set(vax_by_district.keys()).union(set(eligible_by_district.keys()))
         if scope_info["district_ids"]:
             target_dist_ids = target_dist_ids.intersection(scope_info["district_ids"])
@@ -452,7 +482,7 @@ class AnalyticsService:
         for d_id in target_dist_ids:
             d_data = vax_by_district.get(d_id)
             d_elig = eligible_by_district.get(d_id, 0)
-            d_vax = len(d_data["vaccinated_animals"]) if d_data else 0
+            d_vax = d_data["vaccinated_count"] if d_data else 0
             d_pend = max(0, d_elig - d_vax)
             d_cov = round((d_vax / d_elig * 100), 1) if d_elig > 0 else 0.0
 
@@ -470,12 +500,11 @@ class AnalyticsService:
             })
         district_comparison.sort(key=lambda x: x["vaccinated_count"], reverse=True)
 
-        # 4. Species-wise Vaccination Graph
         species_comparison = []
         all_species = set(list(eligible_by_species.keys()) + list(vax_by_species.keys()))
         for sp in all_species:
             sp_elig = eligible_by_species.get(sp, 0)
-            sp_vax = len(vax_by_species.get(sp, set()))
+            sp_vax = int(vax_by_species.get(sp, 0))
             sp_pend = max(0, sp_elig - sp_vax)
             sp_cov = round((sp_vax / sp_elig * 100), 1) if sp_elig > 0 else 0.0
             species_comparison.append({

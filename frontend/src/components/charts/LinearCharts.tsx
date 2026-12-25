@@ -39,26 +39,32 @@ export const LinearAreaChart: React.FC<LinearAreaChartProps> = ({
   const maxValue = Math.max(...data.map((d) => d.value), 10);
   const minValue = 0;
 
-  // Calculate coordinates
+  // Calculate coordinates safely (handles single-point datasets without 0/0 NaN)
   const points = data.map((d, index) => {
-    const x = paddingX + (index / (data.length - 1)) * chartWidth;
-    const y = paddingY + chartHeight - ((d.value - minValue) / (maxValue - minValue)) * chartHeight;
-    return { x, y, ...d };
+    const val = Number.isFinite(d.value) ? d.value : 0;
+    const x =
+      data.length === 1
+        ? paddingX + chartWidth / 2
+        : paddingX + (index / (data.length - 1)) * chartWidth;
+    const y = paddingY + chartHeight - ((val - minValue) / (maxValue - minValue)) * chartHeight;
+    return { x, y, ...d, value: val };
   });
 
-  // Construct SVG Bezier Smooth Path
-  let pathD = `M ${points[0].x} ${points[0].y}`;
-  for (let i = 0; i < points.length - 1; i++) {
-    const p0 = points[i];
-    const p1 = points[i + 1];
-    const cpX = (p0.x + p1.x) / 2;
-    pathD += ` C ${cpX} ${p0.y}, ${cpX} ${p1.y}, ${p1.x} ${p1.y}`;
+  // Construct SVG Bezier Smooth Path when 2+ points are present
+  let pathD = '';
+  let areaD = '';
+  if (points.length >= 2) {
+    pathD = `M ${points[0].x} ${points[0].y}`;
+    for (let i = 0; i < points.length - 1; i++) {
+      const p0 = points[i];
+      const p1 = points[i + 1];
+      const cpX = (p0.x + p1.x) / 2;
+      pathD += ` C ${cpX} ${p0.y}, ${cpX} ${p1.y}, ${p1.x} ${p1.y}`;
+    }
+    areaD = `${pathD} L ${points[points.length - 1].x} ${height - paddingY} L ${points[0].x} ${
+      height - paddingY
+    } Z`;
   }
-
-  // Area path for gradient fill
-  const areaD = `${pathD} L ${points[points.length - 1].x} ${height - paddingY} L ${points[0].x} ${
-    height - paddingY
-  } Z`;
 
   return (
     <div className={`relative w-full overflow-hidden select-none ${className}`}>
@@ -102,18 +108,20 @@ export const LinearAreaChart: React.FC<LinearAreaChartProps> = ({
           );
         })}
 
-        {/* Gradient Area Fill */}
-        <path d={areaD} fill={`url(#${fillGradientId})`} />
+        {/* Gradient Area Fill (requires 2+ points) */}
+        {areaD && <path d={areaD} fill={`url(#${fillGradientId})`} />}
 
         {/* Main Line Stroke */}
-        <path
-          d={pathD}
-          fill="none"
-          stroke={color}
-          strokeWidth="2.2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
+        {pathD && (
+          <path
+            d={pathD}
+            fill="none"
+            stroke={color}
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        )}
 
         {/* Interactive Data Dots & Hover Crosshair */}
         {points.map((p, idx) => {
@@ -206,6 +214,7 @@ export interface LinearBarChartProps {
 }
 
 export const LinearBarChart: React.FC<LinearBarChartProps> = ({ items, className = '' }) => {
+  if (!items || items.length === 0) return null;
   return (
     <div className={`space-y-3.5 ${className}`}>
       {items.map((item, idx) => {
@@ -270,9 +279,10 @@ export const LinearRadialGauge: React.FC<LinearRadialGaugeProps> = ({
   sublabel,
   className = '',
 }) => {
+  const safePct = Number.isFinite(percentage) ? Math.min(100, Math.max(0, percentage)) : 0;
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
-  const offset = circumference - (Math.min(100, Math.max(0, percentage)) / 100) * circumference;
+  const offset = circumference - (safePct / 100) * circumference;
 
   return (
     <div className={`flex flex-col items-center justify-center ${className}`}>

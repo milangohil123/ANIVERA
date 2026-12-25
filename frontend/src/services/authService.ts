@@ -148,14 +148,19 @@ class AuthService {
         designation: data.user.designation,
         organisation: data.user.organisation,
         mustChangePassword: data.user.must_change_password,
-      },
+        ...(data.user.assigned_districts_details ? { assigned_districts_details: data.user.assigned_districts_details } : {}),
+        ...(data.user.assigned_talukas_details ? { assigned_talukas_details: data.user.assigned_talukas_details } : {}),
+      } as AuthSession['user'],
       offlineValidUntil: data.offline_valid_until,
       deviceId: boundDeviceId,
     };
 
-    // Obtain initial 7-day signed offline grant token
-    try {
-      const grantRes = await fetch(`${apiBaseUrl}/api/v1/sync/grant`, {
+    // Persist session immediately so UI transition does not block on offline grant issuance
+    this.persistSession(session);
+
+    // Fetch 7-day signed offline grant asynchronously in background without blocking online login
+    if (typeof navigator === 'undefined' || navigator.onLine) {
+      fetch(`${apiBaseUrl}/api/v1/sync/grant`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -165,16 +170,26 @@ class AuthService {
           deviceId: boundDeviceId,
           label: navigator.userAgent.substring(0, 50),
         }),
-      });
-      if (grantRes.ok) {
-        const grantData = await grantRes.json();
-        session.offlineGrant = grantData.offlineGrant;
-      }
-    } catch (e) {
-      console.warn('Initial offline grant retrieval skipped:', e);
+      })
+        .then(async (grantRes) => {
+          if (!grantRes.ok) return;
+          const grantData = await grantRes.json();
+          if (
+            grantData?.offlineGrant &&
+            this.currentSession?.user?.id === session.user.id &&
+            this.currentSession?.deviceId === boundDeviceId
+          ) {
+            this.persistSession({
+              ...this.currentSession,
+              offlineGrant: grantData.offlineGrant,
+            });
+          }
+        })
+        .catch((e) => {
+          console.warn('Background offline grant retrieval skipped:', e);
+        });
     }
 
-    this.persistSession(session);
     return session;
   }
 

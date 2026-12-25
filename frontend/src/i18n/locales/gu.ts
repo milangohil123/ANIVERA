@@ -31,6 +31,7 @@ export const gu = {
     UNKNOWN: 'અજ્ઞાત હોદ્દો',
   },
   nav: {
+    overview: 'ઝાંખી (ડેશબોર્ડ)',
     sections: {
       operations: 'કામગીરી (OPERATIONS)',
       records: 'નોંધ અને સાધનો (RECORDS)',

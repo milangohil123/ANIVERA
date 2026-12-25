@@ -1,8 +1,6 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { Modal } from '../common/Modal';
 import { Button } from '../common/Button';
-import { StateView } from '../common/StateView';
-import { StatusChip } from '../common/StatusChip';
 import { useAuth } from '../../context/AuthContext';
 import {
   dahoOpsService,
@@ -12,21 +10,13 @@ import {
   type MonitoringVillageItem,
 } from '../../services/dahoOpsService';
 import {
-  Megaphone,
   CheckCircle2,
   AlertTriangle,
   RotateCcw,
   Search,
-  Filter,
   Users,
-  Building,
   MapPin,
-  Calendar,
   Layers,
-  ChevronLeft,
-  ChevronRight,
-  ShieldAlert,
-  Package,
   UserPlus,
 } from 'lucide-react';
 
@@ -65,7 +55,6 @@ export const CampaignMonitoringModal: React.FC<CampaignMonitoringModalProps> = (
   // Monitoring Data State
   const [monitoringData, setMonitoringData] = useState<CampaignMonitoringData | null>(null);
   const [isLoadingMonitoring, setIsLoadingMonitoring] = useState(false);
-  const [monitoringError, setMonitoringError] = useState<string | null>(null);
 
   // Eligible Animals Table State
   const [animals, setAnimals] = useState<CampaignEligibleAnimal[]>([]);
@@ -75,22 +64,17 @@ export const CampaignMonitoringModal: React.FC<CampaignMonitoringModalProps> = (
   const [isLoadingAnimals, setIsLoadingAnimals] = useState(false);
   const [animalSearch, setAnimalSearch] = useState('');
   const [animalStatusFilter, setAnimalStatusFilter] = useState<'ALL' | 'VACCINATED' | 'PENDING'>('ALL');
-  const [animalSpeciesFilter, setAnimalSpeciesFilter] = useState('');
-
-  // Geographic filter for table
-  const [selectedGeoFilter, setSelectedGeoFilter] = useState<string>('');
+  const animalSpeciesFilter = '';
 
   // 1. Fetch Campaign Monitoring Overview
   const fetchMonitoring = async () => {
     if (!campaignId) return;
     setIsLoadingMonitoring(true);
-    setMonitoringError(null);
     try {
       const data = await dahoOpsService.getCampaignMonitoring(apiBaseUrl, campaignId);
       setMonitoringData(data);
     } catch (err: any) {
       console.warn('Failed to load campaign monitoring:', err);
-      setMonitoringError(err?.message || 'ઝુંબેશ વિશ્લેષણ માહિતી મેળવવામાં નિષ્ફળ.');
     } finally {
       setIsLoadingMonitoring(false);
     }

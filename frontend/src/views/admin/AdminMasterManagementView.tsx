@@ -4,7 +4,6 @@ import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
 import { Modal } from '../../components/common/Modal';
 import { FormField } from '../../components/common/FormField';
-import { StateView } from '../../components/common/StateView';
 import {
   masterService,
   SpeciesItem,
@@ -27,13 +26,8 @@ import {
   Edit2,
   Trash2,
   RefreshCw,
-  Filter,
-  Check,
   X,
-  Tag,
   Info,
-  ChevronRight,
-  ExternalLink,
 } from 'lucide-react';
 
 export const AdminMasterManagementView: React.FC = () => {

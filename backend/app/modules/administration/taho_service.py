@@ -131,7 +131,7 @@ class TahoService:
                     dist = (await self.db.execute(select(District).where(District.id == first_taluka.district_id))).scalar_one_or_none()
                     return first_taluka, dist
             elif taho_user.role == "DAHO":
-                from app.models.geography import DahoDistrictAssignment
+                from app.modules.authentication.models import DahoDistrictAssignment
                 d_asgn = (await self.db.execute(
                     select(DahoDistrictAssignment).where(
                         DahoDistrictAssignment.daho_user_id == taho_user.id,
@@ -293,22 +293,36 @@ class TahoService:
         high_pending_villages = []
         unassigned_villages = []
 
+        village_ids = [v.id for v in villages]
+        anim_by_village: Dict[uuid.UUID, int] = {}
+        vax_by_village: Dict[uuid.UUID, int] = {}
+        staff_by_village: Dict[uuid.UUID, int] = {}
+
+        if village_ids:
+            anim_by_village = dict((await self.db.execute(
+                select(Animal.village_id, func.count(distinct(Animal.id)))
+                .where(Animal.village_id.in_(village_ids), Animal.status == "ACTIVE")
+                .group_by(Animal.village_id)
+            )).all())
+
+            vax_by_village = dict((await self.db.execute(
+                select(AnimalEvent.village_id, func.count(AnimalEvent.event_id))
+                .where(AnimalEvent.village_id.in_(village_ids), AnimalEvent.event_type == "VACCINATION")
+                .group_by(AnimalEvent.village_id)
+            )).all())
+
+            staff_by_village = dict((await self.db.execute(
+                select(UserVillageAssignment.village_id, func.count(UserVillageAssignment.id))
+                .where(UserVillageAssignment.village_id.in_(village_ids), UserVillageAssignment.ended_at.is_(None))
+                .group_by(UserVillageAssignment.village_id)
+            )).all())
+
         for v in villages:
-            v_animals = (await self.db.execute(
-                select(func.count(distinct(Animal.id))).where(Animal.village_id == v.id, Animal.status == "ACTIVE")
-            )).scalar() or 0
-
-            v_vax = (await self.db.execute(
-                select(func.count(AnimalEvent.event_id)).where(AnimalEvent.village_id == v.id, AnimalEvent.event_type == "VACCINATION")
-            )).scalar() or 0
-
+            v_animals = anim_by_village.get(v.id, 0)
+            v_vax = vax_by_village.get(v.id, 0)
             v_pending = max(0, v_animals - v_vax)
             pct = round((v_vax / v_animals * 100), 1) if v_animals > 0 else 0.0
-
-            # Check assigned staff
-            has_staff = (await self.db.execute(
-                select(func.count(UserVillageAssignment.id)).where(UserVillageAssignment.village_id == v.id, UserVillageAssignment.ended_at.is_(None))
-            )).scalar() or 0
+            has_staff = staff_by_village.get(v.id, 0)
 
             if has_staff == 0:
                 unassigned_villages.append({"village_id": str(v.id), "name_en": v.name_en, "name_gu": v.name_gu})
@@ -435,20 +449,6 @@ class TahoService:
             .group_by(User.id)
         )).fetchall()
 
-        vo_performance = []
-        for u, v_c in vo_users:
-            vax_done = (await self.db.execute(
-                select(func.count(AnimalEvent.event_id)).where(AnimalEvent.performed_by == u.id, AnimalEvent.event_type == "VACCINATION")
-            )).scalar() or 0
-            vo_performance.append({
-                "id": str(u.id),
-                "name": u.full_name,
-                "username": u.username,
-                "assigned_villages_count": v_c,
-                "vaccinations_performed": vax_done,
-                "status": u.status
-            })
-
         fw_users = (await self.db.execute(
             select(User, func.count(distinct(UserVillageAssignment.village_id)).label("village_count"))
             .join(UserVillageAssignment, User.id == UserVillageAssignment.user_id)
@@ -457,19 +457,38 @@ class TahoService:
             .group_by(User.id)
         )).fetchall()
 
-        fw_performance = []
-        for u, v_c in fw_users:
-            vax_done = (await self.db.execute(
-                select(func.count(AnimalEvent.event_id)).where(AnimalEvent.performed_by == u.id, AnimalEvent.event_type == "VACCINATION")
-            )).scalar() or 0
-            fw_performance.append({
+        staff_ids = list({u.id for u, _ in vo_users} | {u.id for u, _ in fw_users})
+        vax_by_performer: Dict[uuid.UUID, int] = {}
+        if staff_ids:
+            vax_by_performer = dict((await self.db.execute(
+                select(AnimalEvent.performed_by, func.count(AnimalEvent.event_id))
+                .where(AnimalEvent.performed_by.in_(staff_ids), AnimalEvent.event_type == "VACCINATION")
+                .group_by(AnimalEvent.performed_by)
+            )).all())
+
+        vo_performance = [
+            {
                 "id": str(u.id),
                 "name": u.full_name,
                 "username": u.username,
                 "assigned_villages_count": v_c,
-                "vaccinations_performed": vax_done,
+                "vaccinations_performed": vax_by_performer.get(u.id, 0),
                 "status": u.status
-            })
+            }
+            for u, v_c in vo_users
+        ]
+
+        fw_performance = [
+            {
+                "id": str(u.id),
+                "name": u.full_name,
+                "username": u.username,
+                "assigned_villages_count": v_c,
+                "vaccinations_performed": vax_by_performer.get(u.id, 0),
+                "status": u.status
+            }
+            for u, v_c in fw_users
+        ]
 
         # 11. Actionable Operational Insights
         actionable_insights = []
@@ -550,38 +569,58 @@ class TahoService:
     async def get_taho_hierarchy(
         self,
         taho_user: User,
-        override_taluka_id: Optional[uuid.UUID] = None
+        override_taluka_id: Optional[uuid.UUID] = None,
+        include_geometry: bool = True,
     ) -> Dict[str, Any]:
-        """Return Taluka polygon, all villages with boundaries, coordinates, and health stats."""
+        """Return Taluka polygon (optional), all villages with coordinates, and health stats."""
         taluka, district = await self.get_taho_taluka(taho_user, override_taluka_id)
 
         villages = list((await self.db.execute(
             select(Village).where(Village.taluka_id == taluka.id, Village.active == True).order_by(Village.name_en)
         )).scalars().all())
 
+        village_ids = [v.id for v in villages]
+        anim_by_village: Dict[uuid.UUID, int] = {}
+        vax_by_village: Dict[uuid.UUID, int] = {}
+        dis_by_village: Dict[uuid.UUID, int] = {}
+        vos_by_village: Dict[uuid.UUID, List[str]] = {}
+        fws_by_village: Dict[uuid.UUID, List[str]] = {}
+
+        if village_ids:
+            anim_by_village = dict((await self.db.execute(
+                select(Animal.village_id, func.count(distinct(Animal.id)))
+                .where(Animal.village_id.in_(village_ids), Animal.status == "ACTIVE")
+                .group_by(Animal.village_id)
+            )).all())
+
+            vax_by_village = dict((await self.db.execute(
+                select(AnimalEvent.village_id, func.count(AnimalEvent.event_id))
+                .where(AnimalEvent.village_id.in_(village_ids), AnimalEvent.event_type == "VACCINATION")
+                .group_by(AnimalEvent.village_id)
+            )).all())
+
+            dis_by_village = dict((await self.db.execute(
+                select(DiseaseReport.village_id, func.count(DiseaseReport.report_id))
+                .where(DiseaseReport.village_id.in_(village_ids))
+                .group_by(DiseaseReport.village_id)
+            )).all())
+
+            asgn_rows = (await self.db.execute(
+                select(UserVillageAssignment.village_id, User.full_name, User.role)
+                .join(User, User.id == UserVillageAssignment.user_id)
+                .where(UserVillageAssignment.village_id.in_(village_ids), UserVillageAssignment.ended_at.is_(None))
+            )).all()
+            for vid, full_name, role in asgn_rows:
+                if role == "VET_OFFICER":
+                    vos_by_village.setdefault(vid, []).append(full_name)
+                elif role == "FIELD_WORKER":
+                    fws_by_village.setdefault(vid, []).append(full_name)
+
         village_items = []
         for v in villages:
-            an_cnt = (await self.db.execute(
-                select(func.count(distinct(Animal.id))).where(Animal.village_id == v.id, Animal.status == "ACTIVE")
-            )).scalar() or 0
-
-            vax_cnt = (await self.db.execute(
-                select(func.count(AnimalEvent.event_id)).where(AnimalEvent.village_id == v.id, AnimalEvent.event_type == "VACCINATION")
-            )).scalar() or 0
-
-            dis_cnt = (await self.db.execute(
-                select(func.count(DiseaseReport.report_id)).where(DiseaseReport.village_id == v.id)
-            )).scalar() or 0
-
-            # Staff assignment
-            asgn_staff = (await self.db.execute(
-                select(User.full_name, User.role)
-                .join(UserVillageAssignment, User.id == UserVillageAssignment.user_id)
-                .where(UserVillageAssignment.village_id == v.id, UserVillageAssignment.ended_at.is_(None))
-            )).fetchall()
-
-            vos_assigned = [name for name, role in asgn_staff if role == "VET_OFFICER"]
-            fws_assigned = [name for name, role in asgn_staff if role == "FIELD_WORKER"]
+            an_cnt = anim_by_village.get(v.id, 0)
+            vax_cnt = vax_by_village.get(v.id, 0)
+            dis_cnt = dis_by_village.get(v.id, 0)
 
             village_items.append({
                 "village_id": str(v.id),
@@ -597,8 +636,8 @@ class TahoService:
                 "pending_count": max(0, an_cnt - vax_cnt),
                 "coverage_pct": round((vax_cnt / an_cnt * 100), 1) if an_cnt > 0 else 0.0,
                 "disease_count": dis_cnt,
-                "assigned_vos": vos_assigned,
-                "assigned_fws": fws_assigned
+                "assigned_vos": vos_by_village.get(v.id, []),
+                "assigned_fws": fws_by_village.get(v.id, [])
             })
 
         return {
@@ -609,7 +648,7 @@ class TahoService:
             "district_id": str(district.id),
             "district_name_en": district.name_en,
             "district_name_gu": district.name_gu,
-            "boundary_geojson": taluka.boundary_geojson,
+            "boundary_geojson": taluka.boundary_geojson if include_geometry else None,
             "villages": village_items
         }
 

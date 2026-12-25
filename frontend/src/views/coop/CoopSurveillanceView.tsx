@@ -15,7 +15,6 @@ import {
   Search,
   PawPrint,
   Building2,
-  Info,
 } from 'lucide-react';
 
 export const CoopSurveillanceView: React.FC = () => {

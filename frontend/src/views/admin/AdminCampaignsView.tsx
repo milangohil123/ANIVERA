@@ -10,7 +10,6 @@ import {
   dahoOpsService,
   type CampaignItem,
   type CampaignCreationMeta,
-  type CampaignMonitoringData,
 } from '../../services/dahoOpsService';
 import { adminService, type DistrictItem } from '../../services/adminService';
 import { masterService, type DiseaseItem, type VaccineItem } from '../../services/masterService';
@@ -112,8 +111,6 @@ export const AdminCampaignsView: React.FC = () => {
   // Monitoring Drill-down Modal State
   const [isMonitoringModalOpen, setIsMonitoringModalOpen] = useState(false);
   const [selectedCampaignForMonitoring, setSelectedCampaignForMonitoring] = useState<CampaignItem | null>(null);
-  const [monitoringData, setMonitoringData] = useState<CampaignMonitoringData | null>(null);
-  const [isLoadingMonitoring, setIsLoadingMonitoring] = useState(false);
 
   const loadCampaigns = async () => {
     setIsLoading(true);
@@ -410,18 +407,9 @@ export const AdminCampaignsView: React.FC = () => {
     setFormErrors({});
   };
 
-  const handleOpenMonitoring = async (camp: CampaignItem) => {
+  const handleOpenMonitoring = (camp: CampaignItem) => {
     setSelectedCampaignForMonitoring(camp);
     setIsMonitoringModalOpen(true);
-    setIsLoadingMonitoring(true);
-    try {
-      const data = await dahoOpsService.getCampaignMonitoring(apiBaseUrl, camp.id);
-      setMonitoringData(data);
-    } catch (err) {
-      console.warn('Error fetching campaign monitoring data:', err);
-    } finally {
-      setIsLoadingMonitoring(false);
-    }
   };
 
   // KPIs
@@ -591,7 +579,7 @@ export const AdminCampaignsView: React.FC = () => {
           <Button
             variant="primary"
             onClick={handleOpenCreateModal}
-            icon={<Plus className="w-4 h-4" />}
+            leftIcon={<Plus className="w-4 h-4" />}
             className="mt-4 bg-emerald-700 hover:bg-emerald-800 text-white"
           >
             નવી ઝુંબેશ શરૂ કરો

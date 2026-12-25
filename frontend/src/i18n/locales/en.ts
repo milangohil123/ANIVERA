@@ -31,6 +31,7 @@ export const en = {
     UNKNOWN: 'Unknown Role',
   },
   nav: {
+    overview: 'Overview',
     sections: {
       operations: 'OPERATIONS',
       records: 'RECORDS & TOOLS',

@@ -24,7 +24,6 @@ const GUJARAT_CENTER = { lng: 71.55, lat: 22.35 };
 
 const FREE_OSM_STYLE: maplibregl.StyleSpecification = {
   version: 8,
-  glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
   sources: {
     'osm-tiles': {
       type: 'raster',
@@ -109,6 +108,12 @@ function getFeatureCollectionBounds(fc: any): maplibregl.LngLatBoundsLike | null
   return null;
 }
 
+export interface ViewLevelChangeContext {
+  districtId?: string;
+  talukaId?: string;
+  talukaProps?: any;
+}
+
 export interface GujaratStateMapProps {
   geoJsonData?: any;
   selectedDistrictId?: string;
@@ -122,7 +127,7 @@ export interface GujaratStateMapProps {
   selectedVillageProps?: any;
   onVillageSelect?: (villageProps: any) => void;
   viewLevel?: 'DISTRICT' | 'TALUKA' | 'VILLAGE';
-  onViewLevelChange?: (level: 'DISTRICT' | 'TALUKA' | 'VILLAGE') => void;
+  onViewLevelChange?: (level: 'DISTRICT' | 'TALUKA' | 'VILLAGE', context?: ViewLevelChangeContext) => void;
   talukasGeoJson?: any;
   villagesGeoJson?: any;
   isLoadingSubLayer?: boolean;
@@ -163,6 +168,9 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<maplibregl.Map | null>(null);
+  const isMountedRef = useRef<boolean>(true);
+  const isMapReadyRef = useRef<boolean>(false);
+  const switchReqIdRef = useRef<number>(0);
   const clickPopupRef = useRef<maplibregl.Popup | null>(null);
   const talukaMarkersRef = useRef<{ marker: maplibregl.Marker; el: HTMLDivElement; talukaId: string }[]>([]);
   const villageMarkersRef = useRef<{ marker: maplibregl.Marker; el: HTMLDivElement; villageId: string }[]>([]);
@@ -176,7 +184,7 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
     if (controlledViewLevel && controlledViewLevel !== internalViewLevel) {
       setInternalViewLevel(controlledViewLevel);
     }
-  }, [controlledViewLevel]);
+  }, [controlledViewLevel, internalViewLevel]);
   const effectiveViewLevel = controlledViewLevel || internalViewLevel;
 
   // Autonomous fallback data when parent doesn't provide sub-layers
@@ -187,28 +195,65 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
 
   const effectiveDistrictsGeoJson = geoJsonData || internalDistrictsGeoJson;
   const effectiveTalukasGeoJson = talukasGeoJson || internalTalukasGeoJson;
-  const effectiveVillagesGeoJson = villagesGeoJson || internalVillagesGeoJson;
-
-  useEffect(() => {
-    if (!geoJsonData) {
-      adminService.listDistrictsGeoJson(apiBaseUrl)
-        .then((data: any) => setInternalDistrictsGeoJson(data))
-        .catch((err: any) => console.warn('Auto-fetch districts GeoJSON note:', err));
+  const effectiveVillagesGeoJson = useMemo(() => {
+    const normTargetTid = selectedTalukaId ? String(selectedTalukaId).toLowerCase() : null;
+    if (normTargetTid) {
+      const parentHasMatching = Boolean(
+        villagesGeoJson?.features?.length &&
+        villagesGeoJson.features.some(
+          (f: any) => String(f?.properties?.taluka_id || '').toLowerCase() === normTargetTid
+        )
+      );
+      if (parentHasMatching) return villagesGeoJson;
+      const internalHasMatching = Boolean(
+        internalVillagesGeoJson?.features?.length &&
+        internalVillagesGeoJson.features.some(
+          (f: any) => String(f?.properties?.taluka_id || '').toLowerCase() === normTargetTid
+        )
+      );
+      if (internalHasMatching) return internalVillagesGeoJson;
+      if (villagesGeoJson && villagesGeoJson.features?.length === 0) return villagesGeoJson;
+      return internalVillagesGeoJson || villagesGeoJson;
     }
-  }, [geoJsonData, apiBaseUrl]);
+    return villagesGeoJson || internalVillagesGeoJson;
+  }, [villagesGeoJson, internalVillagesGeoJson, selectedTalukaId]);
 
-  // Statewide Talukas Auto-fetch (Guarantees all 226 authentic taluka boundaries are ready)
+  // Only fetch statewide districts automatically if parent omitted geoJsonData AND view starts/is at DISTRICT level
   useEffect(() => {
-    if (!talukasGeoJson || !talukasGeoJson.features || talukasGeoJson.features.length < 50) {
-      adminService.getDistrictTalukasGeoJson(apiBaseUrl)
+    if (geoJsonData === undefined && effectiveViewLevel === 'DISTRICT' && !internalDistrictsGeoJson) {
+      let active = true;
+      adminService.listDistrictsGeoJson(apiBaseUrl)
         .then((data: any) => {
-          if (data && data.features && data.features.length > 0) {
+          if (active && isMountedRef.current) setInternalDistrictsGeoJson(data);
+        })
+        .catch((err: any) => console.warn('Auto-fetch districts GeoJSON note:', err));
+      return () => {
+        active = false;
+      };
+    }
+  }, [geoJsonData, effectiveViewLevel, internalDistrictsGeoJson, apiBaseUrl]);
+
+  // Only auto-fetch talukas if parent omitted talukasGeoJson completely AND map is actually in TALUKA view
+  useEffect(() => {
+    if (
+      talukasGeoJson === undefined &&
+      effectiveViewLevel === 'TALUKA' &&
+      !internalTalukasGeoJson &&
+      !isLoadingSubLayer
+    ) {
+      let active = true;
+      adminService.getDistrictTalukasGeoJson(apiBaseUrl, selectedDistrictId)
+        .then((data: any) => {
+          if (active && isMountedRef.current && data && data.features && data.features.length > 0) {
             setInternalTalukasGeoJson(data);
           }
         })
         .catch((err: any) => console.warn('Auto-fetch talukas GeoJSON note:', err));
+      return () => {
+        active = false;
+      };
     }
-  }, [talukasGeoJson, apiBaseUrl]);
+  }, [talukasGeoJson, effectiveViewLevel, internalTalukasGeoJson, isLoadingSubLayer, selectedDistrictId, apiBaseUrl]);
 
   const [filterStatus, setFilterStatus] = useState<'ALL' | 'ASSIGNED' | 'UNASSIGNED'>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -243,15 +288,22 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
     }
 
     return {
-      type: 'FeatureCollection',
+      type: 'FeatureCollection' as const,
       features: feats,
     };
   }, [effectiveDistrictsGeoJson, filterStatus, searchQuery, effectiveViewLevel]);
 
-  // Filter taluka features
+  // Filter taluka features strictly by selected district when scoped
   const filteredTalukasGeoJson = useMemo(() => {
     if (!effectiveTalukasGeoJson || !effectiveTalukasGeoJson.features) return null;
     let feats = effectiveTalukasGeoJson.features;
+    if (selectedDistrictId && effectiveViewLevel !== 'DISTRICT') {
+      const targetDid = String(selectedDistrictId).toLowerCase();
+      feats = feats.filter((f: any) => {
+        const dId = String(f.properties?.district_id || '').toLowerCase();
+        return !dId || dId === targetDid;
+      });
+    }
     if (searchQuery.trim() && effectiveViewLevel === 'TALUKA') {
       const q = searchQuery.toLowerCase();
       feats = feats.filter((f: any) => {
@@ -261,13 +313,27 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
         return nameEn.includes(q) || nameGu.includes(q) || code.includes(q);
       });
     }
-    return { type: 'FeatureCollection', features: feats };
-  }, [effectiveTalukasGeoJson, searchQuery, effectiveViewLevel]);
+    return { type: 'FeatureCollection' as const, features: feats };
+  }, [effectiveTalukasGeoJson, selectedDistrictId, searchQuery, effectiveViewLevel]);
 
-  // Filter village features
+  // Filter village features strictly by selected taluka (+ district) to prevent cross-taluka leakage
   const filteredVillagesGeoJson = useMemo(() => {
     if (!effectiveVillagesGeoJson || !effectiveVillagesGeoJson.features) return null;
     let feats = effectiveVillagesGeoJson.features;
+    if (selectedDistrictId) {
+      const targetDid = String(selectedDistrictId).toLowerCase();
+      feats = feats.filter((f: any) => {
+        const dId = String(f.properties?.district_id || '').toLowerCase();
+        return !dId || dId === targetDid;
+      });
+    }
+    if (selectedTalukaId) {
+      const targetTid = String(selectedTalukaId).toLowerCase();
+      feats = feats.filter((f: any) => {
+        const tId = String(f.properties?.taluka_id || '').toLowerCase();
+        return !tId || tId === targetTid;
+      });
+    }
     if (searchQuery.trim() && effectiveViewLevel === 'VILLAGE') {
       const q = searchQuery.toLowerCase();
       feats = feats.filter((f: any) => {
@@ -278,13 +344,55 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
         return nameEn.includes(q) || nameGu.includes(q) || code.includes(q) || census.includes(q);
       });
     }
-    return { type: 'FeatureCollection', features: feats };
-  }, [effectiveVillagesGeoJson, searchQuery, effectiveViewLevel]);
+    return { type: 'FeatureCollection' as const, features: feats };
+  }, [effectiveVillagesGeoJson, selectedDistrictId, selectedTalukaId, searchQuery, effectiveViewLevel]);
+
+  // Stable Refs for Map Event Handlers & Async Lifecycle Safety
+  const apiBaseUrlRef = useRef(apiBaseUrl);
+  apiBaseUrlRef.current = apiBaseUrl;
+  const isDrawingModeRef = useRef(isDrawingMode);
+  isDrawingModeRef.current = isDrawingMode;
+  const effectiveViewLevelRef = useRef(effectiveViewLevel);
+  effectiveViewLevelRef.current = effectiveViewLevel;
+  const selectedDistrictIdRef = useRef(selectedDistrictId);
+  selectedDistrictIdRef.current = selectedDistrictId;
+  const selectedDistrictPropsRef = useRef(selectedDistrictProps);
+  selectedDistrictPropsRef.current = selectedDistrictProps;
+  const selectedTalukaIdRef = useRef(selectedTalukaId);
+  selectedTalukaIdRef.current = selectedTalukaId;
+  const selectedTalukaPropsRef = useRef(selectedTalukaProps);
+  selectedTalukaPropsRef.current = selectedTalukaProps;
+  const selectedVillageIdRef = useRef(selectedVillageId);
+  selectedVillageIdRef.current = selectedVillageId;
+  const internalSelectedTalukaRef = useRef(internalSelectedTaluka);
+  internalSelectedTalukaRef.current = internalSelectedTaluka;
+
+  const filteredGeoJsonRef = useRef(filteredGeoJson);
+  filteredGeoJsonRef.current = filteredGeoJson;
+  const filteredTalukasGeoJsonRef = useRef(filteredTalukasGeoJson);
+  filteredTalukasGeoJsonRef.current = filteredTalukasGeoJson;
+  const filteredVillagesGeoJsonRef = useRef(filteredVillagesGeoJson);
+  filteredVillagesGeoJsonRef.current = filteredVillagesGeoJson;
+  const effectiveTalukasGeoJsonRef = useRef(effectiveTalukasGeoJson);
+  effectiveTalukasGeoJsonRef.current = effectiveTalukasGeoJson;
+  const effectiveVillagesGeoJsonRef = useRef(effectiveVillagesGeoJson);
+  effectiveVillagesGeoJsonRef.current = effectiveVillagesGeoJson;
+
+  const onDistrictSelectRef = useRef(onDistrictSelect);
+  onDistrictSelectRef.current = onDistrictSelect;
+  const onDistrictHoverRef = useRef(onDistrictHover);
+  onDistrictHoverRef.current = onDistrictHover;
+  const onTalukaSelectRef = useRef(onTalukaSelect);
+  onTalukaSelectRef.current = onTalukaSelect;
+  const onVillageSelectRef = useRef(onVillageSelect);
+  onVillageSelectRef.current = onVillageSelect;
+  const onViewLevelChangeRef = useRef(onViewLevelChange);
+  onViewLevelChangeRef.current = onViewLevelChange;
 
   // Dedicated Layer Visibility Updater
   const applyLayerVisibilities = useCallback((lvl: 'DISTRICT' | 'TALUKA' | 'VILLAGE') => {
     const map = mapInstanceRef.current;
-    if (!map) return;
+    if (!map || !isMapReadyRef.current) return;
     try {
       if (lvl === 'DISTRICT') {
         // District View: Only District Polygons are primary
@@ -294,33 +402,30 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
 
         if (map.getLayer('talukas-fill')) map.setLayoutProperty('talukas-fill', 'visibility', 'none');
         if (map.getLayer('talukas-borders')) map.setLayoutProperty('talukas-borders', 'visibility', 'none');
-        if (map.getLayer('talukas-labels')) map.setLayoutProperty('talukas-labels', 'visibility', 'none');
         if (map.getLayer('talukas-context-line')) map.setLayoutProperty('talukas-context-line', 'visibility', 'none');
 
         if (map.getLayer('villages-fill')) map.setLayoutProperty('villages-fill', 'visibility', 'none');
         if (map.getLayer('villages-borders')) map.setLayoutProperty('villages-borders', 'visibility', 'none');
       } else if (lvl === 'TALUKA') {
-        // Taluka View: Taluka Polygons are primary; District lines completely removed as requested
+        // Taluka View: Taluka Polygons are primary
         if (map.getLayer('districts-fill')) map.setLayoutProperty('districts-fill', 'visibility', 'none');
         if (map.getLayer('districts-borders')) map.setLayoutProperty('districts-borders', 'visibility', 'none');
         if (map.getLayer('districts-context-line')) map.setLayoutProperty('districts-context-line', 'visibility', 'none');
 
         if (map.getLayer('talukas-fill')) map.setLayoutProperty('talukas-fill', 'visibility', 'visible');
         if (map.getLayer('talukas-borders')) map.setLayoutProperty('talukas-borders', 'visibility', 'visible');
-        if (map.getLayer('talukas-labels')) map.setLayoutProperty('talukas-labels', 'visibility', 'visible');
         if (map.getLayer('talukas-context-line')) map.setLayoutProperty('talukas-context-line', 'visibility', 'none');
 
         if (map.getLayer('villages-fill')) map.setLayoutProperty('villages-fill', 'visibility', 'none');
         if (map.getLayer('villages-borders')) map.setLayoutProperty('villages-borders', 'visibility', 'none');
       } else if (lvl === 'VILLAGE') {
-        // Village View: Village Polygons are primary; Taluka line is subtle dashed context
+        // Village View: Village Polygons are primary; Taluka line is subtle context
         if (map.getLayer('districts-fill')) map.setLayoutProperty('districts-fill', 'visibility', 'none');
         if (map.getLayer('districts-borders')) map.setLayoutProperty('districts-borders', 'visibility', 'none');
         if (map.getLayer('districts-context-line')) map.setLayoutProperty('districts-context-line', 'visibility', 'none');
 
         if (map.getLayer('talukas-fill')) map.setLayoutProperty('talukas-fill', 'visibility', 'none');
         if (map.getLayer('talukas-borders')) map.setLayoutProperty('talukas-borders', 'visibility', 'none');
-        if (map.getLayer('talukas-labels')) map.setLayoutProperty('talukas-labels', 'visibility', 'none');
         if (map.getLayer('talukas-context-line')) map.setLayoutProperty('talukas-context-line', 'visibility', 'visible');
 
         if (map.getLayer('villages-fill')) map.setLayoutProperty('villages-fill', 'visibility', 'visible');
@@ -334,128 +439,134 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
   // Dedicated Dynamic Paint Properties Updater (Synchronous Highlight Reflection)
   const updateLayerStyles = useCallback((lvl: 'DISTRICT' | 'TALUKA' | 'VILLAGE') => {
     const map = mapInstanceRef.current;
-    if (!map) return;
+    if (!map || !isMapReadyRef.current) return;
     try {
+      const currDistId = selectedDistrictIdRef.current || '';
+      const currTalId = selectedTalukaIdRef.current || internalSelectedTalukaRef.current?.taluka_id || '';
+      const currVilId = selectedVillageIdRef.current || '';
 
-    if (lvl === 'DISTRICT') {
-      if (map.getLayer('districts-fill')) {
-        map.setPaintProperty('districts-fill', 'fill-opacity', [
-          'case',
-          ['==', ['get', 'district_id'], selectedDistrictId || ''],
-          0.75,
-          0.45,
-        ]);
+      if (lvl === 'DISTRICT') {
+        if (map.getLayer('districts-fill')) {
+          map.setPaintProperty('districts-fill', 'fill-opacity', [
+            'case',
+            ['==', ['get', 'district_id'], currDistId],
+            0.75,
+            0.45,
+          ]);
+        }
+        if (map.getLayer('districts-borders')) {
+          map.setPaintProperty('districts-borders', 'line-color', [
+            'case',
+            ['==', ['get', 'district_id'], currDistId],
+            '#2563EB',
+            '#334155',
+          ]);
+          map.setPaintProperty('districts-borders', 'line-width', [
+            'case',
+            ['==', ['get', 'district_id'], currDistId],
+            3.0,
+            1.2,
+          ]);
+        }
+      } else if (lvl === 'TALUKA') {
+        if (map.getLayer('talukas-fill')) {
+          map.setPaintProperty('talukas-fill', 'fill-color', [
+            'case',
+            ['==', ['get', 'taluka_id'], currTalId],
+            '#38BDF8',
+            ['has', 'fill_color'],
+            ['get', 'fill_color'],
+            ['has', 'fillColor'],
+            ['get', 'fillColor'],
+            ['any', ['==', ['get', 'status'], 'ASSIGNED'], ['==', ['get', 'is_assigned'], true]],
+            '#135D43',
+            '#0EA5E9',
+          ]);
+          map.setPaintProperty('talukas-fill', 'fill-opacity', [
+            'case',
+            ['==', ['get', 'taluka_id'], currTalId],
+            0.45,
+            ['any', ['==', ['get', 'status'], 'ASSIGNED'], ['==', ['get', 'is_assigned'], true]],
+            0.35,
+            0.05,
+          ]);
+        }
+        if (map.getLayer('talukas-borders')) {
+          map.setPaintProperty('talukas-borders', 'line-color', [
+            'case',
+            ['==', ['get', 'taluka_id'], currTalId],
+            '#2563EB',
+            '#000000',
+          ]);
+          map.setPaintProperty('talukas-borders', 'line-width', [
+            'case',
+            ['==', ['get', 'taluka_id'], currTalId],
+            3.2,
+            1.8,
+          ]);
+        }
+      } else if (lvl === 'VILLAGE') {
+        if (map.getLayer('villages-fill')) {
+          map.setPaintProperty('villages-fill', 'fill-color', [
+            'case',
+            ['==', ['get', 'village_id'], currVilId],
+            '#38BDF8',
+            ['has', 'fill_color'],
+            ['get', 'fill_color'],
+            ['has', 'fillColor'],
+            ['get', 'fillColor'],
+            '#FFFFFF',
+          ]);
+          map.setPaintProperty('villages-fill', 'fill-opacity', [
+            'case',
+            ['==', ['get', 'village_id'], currVilId],
+            0.85,
+            ['has', 'fill_opacity'],
+            ['get', 'fill_opacity'],
+            0.70,
+          ]);
+        }
+        if (map.getLayer('villages-borders')) {
+          map.setPaintProperty('villages-borders', 'line-color', [
+            'case',
+            ['==', ['get', 'village_id'], currVilId],
+            '#1D4ED8',
+            ['has', 'border_color'],
+            ['get', 'border_color'],
+            '#0F172A',
+          ]);
+          map.setPaintProperty('villages-borders', 'line-width', [
+            'case',
+            ['==', ['get', 'village_id'], currVilId],
+            3.5,
+            1.2,
+          ]);
+        }
+        if (map.getLayer('talukas-context-line')) {
+          map.setPaintProperty('talukas-context-line', 'line-color', '#0F172A');
+          map.setPaintProperty('talukas-context-line', 'line-width', 3.5);
+        }
       }
-      if (map.getLayer('districts-borders')) {
-        map.setPaintProperty('districts-borders', 'line-color', [
-          'case',
-          ['==', ['get', 'district_id'], selectedDistrictId || ''],
-          '#2563EB',
-          '#334155',
-        ]);
-        map.setPaintProperty('districts-borders', 'line-width', [
-          'case',
-          ['==', ['get', 'district_id'], selectedDistrictId || ''],
-          3.0,
-          1.2,
-        ]);
-      }
-    } else if (lvl === 'TALUKA') {
-      const activeTalukaId = selectedTalukaId || internalSelectedTaluka?.taluka_id || '';
-      if (map.getLayer('talukas-fill')) {
-        map.setPaintProperty('talukas-fill', 'fill-color', [
-          'case',
-          ['==', ['get', 'taluka_id'], activeTalukaId],
-          '#38BDF8',
-          ['any', ['==', ['get', 'status'], 'ASSIGNED'], ['==', ['get', 'is_assigned'], true]],
-          '#135D43',
-          '#0EA5E9',
-        ]);
-        map.setPaintProperty('talukas-fill', 'fill-opacity', [
-          'case',
-          ['==', ['get', 'taluka_id'], activeTalukaId],
-          0.45,
-          ['any', ['==', ['get', 'status'], 'ASSIGNED'], ['==', ['get', 'is_assigned'], true]],
-          0.35,
-          0.05,
-        ]);
-      }
-      if (map.getLayer('talukas-borders')) {
-        map.setPaintProperty('talukas-borders', 'line-color', [
-          'case',
-          ['==', ['get', 'taluka_id'], activeTalukaId],
-          '#2563EB',
-          '#000000',
-        ]);
-        map.setPaintProperty('talukas-borders', 'line-width', [
-          'case',
-          ['==', ['get', 'taluka_id'], activeTalukaId],
-          3.2,
-          1.8,
-        ]);
-      }
-    } else if (lvl === 'VILLAGE') {
-      if (map.getLayer('villages-fill')) {
-        map.setPaintProperty('villages-fill', 'fill-color', [
-          'case',
-          ['==', ['get', 'village_id'], selectedVillageId || ''],
-          '#38BDF8',
-          ['has', 'fill_color'],
-          ['get', 'fill_color'],
-          ['has', 'fillColor'],
-          ['get', 'fillColor'],
-          '#FFFFFF',
-        ]);
-        map.setPaintProperty('villages-fill', 'fill-opacity', [
-          'case',
-          ['==', ['get', 'village_id'], selectedVillageId || ''],
-          0.85,
-          ['has', 'fill_opacity'],
-          ['get', 'fill_opacity'],
-          0.70,
-        ]);
-      }
-      if (map.getLayer('villages-borders')) {
-        map.setPaintProperty('villages-borders', 'line-color', [
-          'case',
-          ['==', ['get', 'village_id'], selectedVillageId || ''],
-          '#1D4ED8',
-          ['has', 'border_color'],
-          ['get', 'border_color'],
-          '#0F172A',
-        ]);
-        map.setPaintProperty('villages-borders', 'line-width', [
-          'case',
-          ['==', ['get', 'village_id'], selectedVillageId || ''],
-          3.5,
-          1.2,
-        ]);
-      }
-      if (map.getLayer('talukas-context-line')) {
-        map.setPaintProperty('talukas-context-line', 'line-color', '#0F172A');
-        map.setPaintProperty('talukas-context-line', 'line-width', 3.5);
-      }
+    } catch (e) {
+      console.warn('updateLayerStyles notice:', e);
     }
-  } catch (e) {
-    console.warn('updateLayerStyles notice:', e);
-  }
-  }, [selectedDistrictId, selectedTalukaId, selectedVillageId, internalSelectedTaluka]);
+  }, []);
 
   // Sync Paint Properties when selection or level changes
   useEffect(() => {
     updateLayerStyles(effectiveViewLevel);
   }, [selectedDistrictId, selectedTalukaId, selectedVillageId, internalSelectedTaluka, effectiveViewLevel, updateLayerStyles]);
 
-  // Synchronize Taluka DOM Markers for crisp statewide small-font labels
+  // Synchronize Taluka DOM Markers ONLY when in TALUKA view
   useEffect(() => {
     const map = mapInstanceRef.current;
-    if (!map || !effectiveTalukasGeoJson || !effectiveTalukasGeoJson.features) return;
-
-    // Clear previous markers
     talukaMarkersRef.current.forEach(({ marker }) => marker.remove());
     talukaMarkersRef.current = [];
 
-    const feats = effectiveTalukasGeoJson.features;
+    if (!map || effectiveViewLevel !== 'TALUKA' || !filteredTalukasGeoJson?.features) return;
+
+    const feats = filteredTalukasGeoJson.features;
+    const currSelectedTalukaId = selectedTalukaIdRef.current;
     feats.forEach((f: any) => {
       const p = f.properties || {};
       const centroid: [number, number] | null = p.centroid || getGeometryCentroid(f.geometry);
@@ -463,11 +574,11 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
 
       const talukaName = p.name_gu || p.name_en || '';
       const districtName = p.district_name_gu || p.district_name || p.district_name_en || '';
-      const isSelected = p.taluka_id === selectedTalukaId;
+      const isSelected = p.taluka_id === currSelectedTalukaId;
 
       const el = document.createElement('div');
       el.className = 'taluka-map-label';
-      el.style.display = effectiveViewLevel === 'TALUKA' ? 'flex' : 'none';
+      el.style.display = 'flex';
       el.style.flexDirection = 'column';
       el.style.alignItems = 'center';
       el.style.pointerEvents = 'none';
@@ -507,38 +618,33 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
       talukaMarkersRef.current.forEach(({ marker }) => marker.remove());
       talukaMarkersRef.current = [];
     };
-  }, [effectiveTalukasGeoJson]);
+  }, [filteredTalukasGeoJson, effectiveViewLevel]);
 
-  // Update visibility and highlight of Taluka Markers
+  // Update highlight of Taluka Markers
   useEffect(() => {
     talukaMarkersRef.current.forEach(({ el, talukaId }) => {
-      if (effectiveViewLevel === 'TALUKA') {
-        el.style.display = 'flex';
-        const isSelected = talukaId === selectedTalukaId;
-        const inner = el.firstElementChild as HTMLElement;
-        if (inner) {
-          inner.style.background = isSelected ? '#2563EB' : 'rgba(255, 255, 255, 0.92)';
-          inner.style.color = isSelected ? '#FFFFFF' : '#0F172A';
-          inner.style.border = isSelected ? '1px solid #1D4ED8' : '1px solid rgba(15, 23, 42, 0.2)';
-          inner.style.transform = isSelected ? 'scale(1.15)' : 'scale(1)';
-          el.style.zIndex = isSelected ? '10' : '1';
-        }
-      } else {
-        el.style.display = 'none';
+      const isSelected = talukaId === selectedTalukaId;
+      const inner = el.firstElementChild as HTMLElement;
+      if (inner) {
+        inner.style.background = isSelected ? '#2563EB' : 'rgba(255, 255, 255, 0.92)';
+        inner.style.color = isSelected ? '#FFFFFF' : '#0F172A';
+        inner.style.border = isSelected ? '1px solid #1D4ED8' : '1px solid rgba(15, 23, 42, 0.2)';
+        inner.style.transform = isSelected ? 'scale(1.15)' : 'scale(1)';
+        el.style.zIndex = isSelected ? '10' : '1';
       }
     });
-  }, [effectiveViewLevel, selectedTalukaId]);
+  }, [selectedTalukaId]);
 
-  // Synchronize Village DOM Markers for crisp taluka-level village labels (matching reference village map)
+  // Synchronize Village DOM Labels ONLY when in VILLAGE view
   useEffect(() => {
     const map = mapInstanceRef.current;
-    if (!map || !effectiveVillagesGeoJson || !effectiveVillagesGeoJson.features) return;
-
-    // Clear previous village markers
     villageMarkersRef.current.forEach(({ marker }) => marker.remove());
     villageMarkersRef.current = [];
 
-    const feats = effectiveVillagesGeoJson.features;
+    if (!map || effectiveViewLevel !== 'VILLAGE' || !filteredVillagesGeoJson?.features) return;
+
+    const feats = filteredVillagesGeoJson.features;
+    const currSelectedVillageId = selectedVillageIdRef.current;
     feats.forEach((f: any) => {
       const p = f.properties || {};
       const centroid: [number, number] | null =
@@ -547,11 +653,11 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
 
       const rawName = p.name_gu || p.name_en || '';
       const villageName = /[\u0A80-\u0AFF]/.test(rawName) ? rawName : (transliterateToGujarati(rawName) || rawName);
-      const isSelected = p.village_id === selectedVillageId;
+      const isSelected = p.village_id === currSelectedVillageId;
 
       const el = document.createElement('div');
       el.className = 'village-map-label';
-      el.style.display = effectiveViewLevel === 'VILLAGE' ? 'flex' : 'none';
+      el.style.display = 'flex';
       el.style.flexDirection = 'column';
       el.style.alignItems = 'center';
       el.style.userSelect = 'none';
@@ -589,7 +695,7 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
 
       el.addEventListener('click', (ev) => {
         ev.stopPropagation();
-        onVillageSelect?.(p);
+        onVillageSelectRef.current?.(p);
       });
 
       const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
@@ -603,51 +709,58 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
       villageMarkersRef.current.forEach(({ marker }) => marker.remove());
       villageMarkersRef.current = [];
     };
-  }, [effectiveVillagesGeoJson]);
+  }, [filteredVillagesGeoJson, effectiveViewLevel]);
 
-  // Update visibility and highlight of Village Markers
+  // Update highlight of Village Markers without destroying markers or map
   useEffect(() => {
     villageMarkersRef.current.forEach(({ el, villageId }) => {
-      if (effectiveViewLevel === 'VILLAGE') {
-        el.style.display = 'flex';
-        const isSelected = villageId === selectedVillageId;
-        const inner = el.firstElementChild as HTMLElement;
-        if (inner) {
-          inner.style.background = isSelected ? '#2563EB' : 'transparent';
-          inner.style.color = isSelected ? '#FFFFFF' : '#0F172A';
-          inner.style.border = isSelected ? '1.5px solid #1D4ED8' : 'none';
-          inner.style.boxShadow = isSelected ? '0 2px 4px rgba(0,0,0,0.25)' : 'none';
-          inner.style.padding = isSelected ? '2px 6px' : '0px 2px';
-          inner.style.borderRadius = '4px';
-          inner.style.transform = isSelected ? 'scale(1.2)' : 'scale(1)';
-          el.style.zIndex = isSelected ? '30' : '5';
-          const span = inner.querySelector('span');
-          if (span) {
-            span.style.textShadow = isSelected ? 'none' : '0 0 3px #FFFFFF, 0 0 2px #FFFFFF, 0 0 4px #FFFFFF, 0 0 1px #FFFFFF';
-          }
+      const isSelected = villageId === selectedVillageId;
+      const inner = el.firstElementChild as HTMLElement;
+      if (inner) {
+        inner.style.background = isSelected ? '#2563EB' : 'transparent';
+        inner.style.color = isSelected ? '#FFFFFF' : '#0F172A';
+        inner.style.border = isSelected ? '1.5px solid #1D4ED8' : 'none';
+        inner.style.boxShadow = isSelected ? '0 2px 4px rgba(0,0,0,0.25)' : 'none';
+        inner.style.padding = isSelected ? '2px 6px' : '0px 2px';
+        inner.style.borderRadius = '4px';
+        inner.style.transform = isSelected ? 'scale(1.2)' : 'scale(1)';
+        el.style.zIndex = isSelected ? '30' : '5';
+        const span = inner.querySelector('span');
+        if (span) {
+          span.style.textShadow = isSelected ? 'none' : '0 0 3px #FFFFFF, 0 0 2px #FFFFFF, 0 0 4px #FFFFFF, 0 0 1px #FFFFFF';
         }
-      } else {
-        el.style.display = 'none';
       }
     });
-  }, [effectiveViewLevel, selectedVillageId]);
+  }, [selectedVillageId]);
 
-  // View Level Switching Logic
+  // View Level Switching Logic (Race-Safe & Map-Preserving)
   const handleSwitchLevel = useCallback(async (level: 'DISTRICT' | 'TALUKA' | 'VILLAGE', targetDistrictId?: string, overrideTalukaProps?: any) => {
+    const reqId = ++switchReqIdRef.current;
     if (clickPopupRef.current) clickPopupRef.current.remove();
     setHoverPos(null);
     setHoveredEntity(null);
+    const resolvedDistrictId = targetDistrictId || overrideTalukaProps?.district_id || selectedDistrictIdRef.current;
+    const resolvedTalukaProps = overrideTalukaProps || selectedTalukaPropsRef.current;
+    const resolvedTalukaId = overrideTalukaProps?.taluka_id || selectedTalukaIdRef.current;
+    if (overrideTalukaProps) {
+      setInternalSelectedTaluka(overrideTalukaProps);
+    }
     setInternalViewLevel(level);
-    onViewLevelChange?.(level);
+    onViewLevelChangeRef.current?.(level, {
+      districtId: resolvedDistrictId,
+      talukaId: resolvedTalukaId,
+      talukaProps: resolvedTalukaProps,
+    });
 
     const map = mapInstanceRef.current;
-    if (!map) return;
+    if (!map || !isMapReadyRef.current) return;
 
     if (level === 'DISTRICT') {
       applyLayerVisibilities('DISTRICT');
       updateLayerStyles('DISTRICT');
-      if (selectedDistrictProps) {
-        const b = getGeometryBounds(selectedDistrictProps.geometry);
+      const dProps = selectedDistrictPropsRef.current;
+      if (dProps?.geometry) {
+        const b = getGeometryBounds(dProps.geometry);
         if (b) map.fitBounds(b, { padding: 40, maxZoom: 10, duration: 800 });
       } else {
         map.flyTo({ center: [GUJARAT_CENTER.lng, GUJARAT_CENTER.lat], zoom: 6.8, duration: 800 });
@@ -658,40 +771,61 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
     if (level === 'TALUKA') {
       setIsInternalLoading(true);
       try {
-        let tData = effectiveTalukasGeoJson;
-        // Always ensure statewide Gujarat talukas are loaded
-        if (!tData || !tData.features || tData.features.length < 50) {
-          tData = await adminService.getDistrictTalukasGeoJson(apiBaseUrl);
+        let tData = effectiveTalukasGeoJsonRef.current;
+        const activeDistId = resolvedDistrictId;
+        const activeDistNorm = activeDistId ? String(activeDistId).toLowerCase() : null;
+        // Fetch talukas only if missing, or if scoped district features are missing
+        const hasDistFeatures = activeDistNorm
+          ? Boolean(tData?.features?.some((f: any) => String(f.properties?.district_id || '').toLowerCase() === activeDistNorm))
+          : Boolean(tData?.features?.length && tData.features.length >= 50);
+
+        if (!tData || !tData.features || tData.features.length === 0 || !hasDistFeatures) {
+          tData = await adminService.getDistrictTalukasGeoJson(apiBaseUrlRef.current, activeDistId);
+          if (!isMountedRef.current || switchReqIdRef.current !== reqId) return;
           setInternalTalukasGeoJson(tData);
         }
 
-        const tSrc: any = map.getSource('district-talukas-source');
-        if (tSrc && tData) {
-          tSrc.setData(tData);
+        const currentMap = mapInstanceRef.current;
+        if (!currentMap || !isMapReadyRef.current) return;
+
+        const scopedTData = activeDistNorm && tData?.features
+          ? {
+              ...tData,
+              features: tData.features.filter((f: any) => String(f.properties?.district_id || '').toLowerCase() === activeDistNorm),
+            }
+          : tData;
+
+        const tSrc = currentMap.getSource('district-talukas-source') as maplibregl.GeoJSONSource | undefined;
+        if (tSrc && scopedTData) {
+          tSrc.setData(scopedTData);
         }
 
         applyLayerVisibilities('TALUKA');
         updateLayerStyles('TALUKA');
 
-        if (targetDistrictId && tData?.features) {
-          const distFeats = tData.features.filter((f: any) => f.properties?.district_id === targetDistrictId);
-          if (distFeats.length > 0) {
-            const b = getFeatureCollectionBounds({ type: 'FeatureCollection', features: distFeats });
-            if (b) map.fitBounds(b, { padding: 40, duration: 800 });
-          }
-        } else if (selectedTalukaProps?.geometry) {
-          const b = getGeometryBounds(selectedTalukaProps.geometry);
-          if (b) map.fitBounds(b, { padding: 40, maxZoom: 12, duration: 800 });
-        } else if (selectedDistrictProps?.geometry) {
-          const b = getGeometryBounds(selectedDistrictProps.geometry);
-          if (b) map.fitBounds(b, { padding: 40, duration: 800 });
+        const currTalProps = selectedTalukaPropsRef.current;
+        const currDistProps = selectedDistrictPropsRef.current;
+        if (activeDistNorm && scopedTData?.features?.length) {
+          const b = getFeatureCollectionBounds(scopedTData);
+          if (b) currentMap.fitBounds(b, { padding: 40, duration: 800 });
+        } else if (currTalProps?.geometry) {
+          const b = getGeometryBounds(currTalProps.geometry);
+          if (b) currentMap.fitBounds(b, { padding: 40, maxZoom: 12, duration: 800 });
+        } else if (currDistProps?.geometry) {
+          const b = getGeometryBounds(currDistProps.geometry);
+          if (b) currentMap.fitBounds(b, { padding: 40, duration: 800 });
+        } else if (tData?.features?.length) {
+          const b = getFeatureCollectionBounds(tData);
+          if (b) currentMap.fitBounds(b, { padding: 40, duration: 800 });
         } else {
-          map.flyTo({ center: [GUJARAT_CENTER.lng, GUJARAT_CENTER.lat], zoom: 6.8, duration: 800 });
+          currentMap.flyTo({ center: [GUJARAT_CENTER.lng, GUJARAT_CENTER.lat], zoom: 6.8, duration: 800 });
         }
       } catch (err) {
         console.warn('Auto-fetch talukas note:', err);
       } finally {
-        setIsInternalLoading(false);
+        if (isMountedRef.current && switchReqIdRef.current === reqId) {
+          setIsInternalLoading(false);
+        }
       }
       return;
     }
@@ -699,49 +833,65 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
     if (level === 'VILLAGE') {
       setIsInternalLoading(true);
       try {
-        let activeTalukaId = overrideTalukaProps?.taluka_id || selectedTalukaId;
-        let activeTalukaProps = overrideTalukaProps || selectedTalukaProps;
+        let activeTalukaId = overrideTalukaProps?.taluka_id || selectedTalukaIdRef.current || internalSelectedTalukaRef.current?.taluka_id;
+        let activeTalukaProps = overrideTalukaProps || selectedTalukaPropsRef.current || internalSelectedTalukaRef.current;
 
-        // If no taluka selected, but district selected (or targetDistrictId): auto-pick first taluka of district
-        const activeDistrictId = targetDistrictId || selectedDistrictId;
-        let tData = effectiveTalukasGeoJson;
+        const activeDistrictId = targetDistrictId || overrideTalukaProps?.district_id || selectedDistrictIdRef.current;
+        const activeDistrictNorm = activeDistrictId ? String(activeDistrictId).toLowerCase() : null;
+        let tData = effectiveTalukasGeoJsonRef.current;
         if (!activeTalukaId) {
           if (!tData || !tData.features || tData.features.length === 0) {
-            tData = await adminService.getDistrictTalukasGeoJson(apiBaseUrl, activeDistrictId);
+            tData = await adminService.getDistrictTalukasGeoJson(apiBaseUrlRef.current, activeDistrictId);
+            if (!isMountedRef.current || switchReqIdRef.current !== reqId) return;
             setInternalTalukasGeoJson(tData);
           }
-          if (activeDistrictId && tData?.features) {
-            const distFeats = tData.features.filter((f: any) => f.properties?.district_id === activeDistrictId);
+          if (activeDistrictNorm && tData?.features) {
+            const distFeats = tData.features.filter(
+              (f: any) => String(f.properties?.district_id || '').toLowerCase() === activeDistrictNorm
+            );
             if (distFeats.length > 0) {
               activeTalukaProps = distFeats[0].properties;
               activeTalukaId = activeTalukaProps?.taluka_id;
-              onTalukaSelect?.(activeTalukaProps);
+              setInternalSelectedTaluka(activeTalukaProps);
+              onTalukaSelectRef.current?.(activeTalukaProps);
             }
           }
           if (!activeTalukaId && tData?.features?.length) {
-            // Find Gadhada or first taluka
-            const gadhadaFeat = tData.features.find((f: any) =>
-              (f.properties?.name_en || '').toLowerCase().includes('gadhada')
-            );
-            activeTalukaProps = gadhadaFeat?.properties || tData.features[0].properties;
+            activeTalukaProps = tData.features[0].properties;
             activeTalukaId = activeTalukaProps?.taluka_id;
-            onTalukaSelect?.(activeTalukaProps);
+            setInternalSelectedTaluka(activeTalukaProps);
+            onTalukaSelectRef.current?.(activeTalukaProps);
           }
         }
 
         if (activeTalukaId) {
-          let vData = effectiveVillagesGeoJson;
-          if (
-            !vData ||
-            !vData.features ||
-            vData.features.length === 0 ||
-            vData.features[0]?.properties?.taluka_id !== activeTalukaId
-          ) {
-            vData = await adminService.getTalukaVillagesGeoJson(apiBaseUrl, activeTalukaId);
+          const targetTidNorm = String(activeTalukaId).toLowerCase();
+          const currentVData = effectiveVillagesGeoJsonRef.current;
+          const matchingFeats = (currentVData?.features || []).filter((f: any) => {
+            const fTid = String(f?.properties?.taluka_id || '').toLowerCase();
+            const fDid = String(f?.properties?.district_id || '').toLowerCase();
+            if (fTid !== targetTidNorm) return false;
+            if (activeDistrictNorm && fDid && fDid !== activeDistrictNorm) return false;
+            return true;
+          });
+
+          let vData: any;
+          if (matchingFeats.length === 0) {
+            vData = await adminService.getTalukaVillagesGeoJson(
+              apiBaseUrlRef.current,
+              activeTalukaId,
+              activeDistrictId
+            );
+            if (!isMountedRef.current || switchReqIdRef.current !== reqId) return;
             setInternalVillagesGeoJson(vData);
+          } else {
+            vData = { ...currentVData, type: 'FeatureCollection', features: matchingFeats };
           }
 
-          const vSrc: any = map.getSource('taluka-villages-source');
+          const currentMap = mapInstanceRef.current;
+          if (!currentMap || !isMapReadyRef.current) return;
+
+          const vSrc = currentMap.getSource('taluka-villages-source') as maplibregl.GeoJSONSource | undefined;
           if (vSrc && vData) {
             vSrc.setData(vData);
           }
@@ -751,7 +901,10 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
 
           if (vData?.features?.length > 0) {
             const b = getFeatureCollectionBounds(vData);
-            if (b) map.fitBounds(b, { padding: 45, duration: 800 });
+            if (b) currentMap.fitBounds(b, { padding: 45, duration: 800 });
+          } else if (activeTalukaProps?.geometry) {
+            const b = getGeometryBounds(activeTalukaProps.geometry);
+            if (b) currentMap.fitBounds(b, { padding: 45, duration: 800 });
           }
         } else {
           applyLayerVisibilities('TALUKA');
@@ -760,26 +913,24 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
       } catch (err) {
         console.warn('Auto-fetch villages note:', err);
       } finally {
-        setIsInternalLoading(false);
+        if (isMountedRef.current && switchReqIdRef.current === reqId) {
+          setIsInternalLoading(false);
+        }
       }
       return;
     }
-  }, [
-    onViewLevelChange,
-    selectedDistrictId,
-    effectiveTalukasGeoJson,
-    apiBaseUrl,
-    applyLayerVisibilities,
-    updateLayerStyles,
-    selectedTalukaId,
-    effectiveVillagesGeoJson,
-    selectedDistrictProps,
-    selectedTalukaProps,
-    onTalukaSelect,
-  ]);
+  }, [applyLayerVisibilities, updateLayerStyles]);
 
-  // Comprehensive Layer Setup Function
+  const handleSwitchLevelRef = useRef(handleSwitchLevel);
+  handleSwitchLevelRef.current = handleSwitchLevel;
+
+  // One-Time Comprehensive Layer & Event Handler Setup (Reads Mutable State via Refs)
   const setupAllSourcesAndLayers = useCallback((map: maplibregl.Map) => {
+    const initialLevel = effectiveViewLevelRef.current;
+    const initialDistId = selectedDistrictIdRef.current || '';
+    const initialTalId = selectedTalukaIdRef.current || '';
+    const initialVilId = selectedVillageIdRef.current || '';
+
     // -------------------------------------------------------------------------
     // 1. DISTRICTS SOURCE & LAYERS
     // -------------------------------------------------------------------------
@@ -787,7 +938,7 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
     if (!map.getSource(dSource)) {
       map.addSource(dSource, {
         type: 'geojson',
-        data: (filteredGeoJson || { type: 'FeatureCollection', features: [] }) as any,
+        data: (filteredGeoJsonRef.current || { type: 'FeatureCollection', features: [] }) as any,
       });
 
       // 1.1 District Polygon Fill
@@ -796,7 +947,7 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
         type: 'fill',
         source: dSource,
         layout: {
-          visibility: effectiveViewLevel === 'DISTRICT' ? 'visible' : 'none',
+          visibility: initialLevel === 'DISTRICT' ? 'visible' : 'none',
         },
         paint: {
           'fill-color': [
@@ -805,13 +956,13 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
             ['get', 'fill_color'],
             ['has', 'fillColor'],
             ['get', 'fillColor'],
-            ['==', ['get', 'district_id'], selectedDistrictId || ''],
+            ['==', ['get', 'district_id'], initialDistId],
             '#38BDF8',
             ['==', ['get', 'status'], 'ASSIGNED'],
-            '#135D43', // Forest green
+            '#135D43',
             ['==', ['get', 'status'], 'CONFLICT'],
-            '#DC2626', // Red
-            '#94A3B8', // Slate neutral
+            '#DC2626',
+            '#94A3B8',
           ],
           'fill-opacity': 0.45,
         },
@@ -836,44 +987,43 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
         type: 'line',
         source: dSource,
         layout: {
-          visibility: effectiveViewLevel === 'DISTRICT' ? 'visible' : 'none',
+          visibility: initialLevel === 'DISTRICT' ? 'visible' : 'none',
         },
         paint: {
           'line-color': [
             'case',
-            ['==', ['get', 'district_id'], selectedDistrictId || ''],
+            ['==', ['get', 'district_id'], initialDistId],
             '#2563EB',
             '#334155',
           ],
           'line-width': [
             'case',
-            ['==', ['get', 'district_id'], selectedDistrictId || ''],
+            ['==', ['get', 'district_id'], initialDistId],
             3.0,
             1.2,
           ],
         },
       });
 
-      // District Interaction Handlers: single-click selects & displays metrics, dblclick drills down to talukas
       map.on('click', 'districts-fill', (e) => {
-        if (isDrawingMode) return;
+        if (isDrawingModeRef.current) return;
         if (e.features && e.features[0]) {
           const props = e.features[0].properties;
-          onDistrictSelect?.(props);
+          onDistrictSelectRef.current?.(props);
         }
       });
 
       map.on('dblclick', 'districts-fill', (e) => {
-        if (isDrawingMode) return;
+        if (isDrawingModeRef.current) return;
         if (e.features && e.features[0]) {
           const props = e.features[0].properties;
-          onDistrictSelect?.(props);
-          handleSwitchLevel('TALUKA', props.district_id);
+          onDistrictSelectRef.current?.(props);
+          handleSwitchLevelRef.current('TALUKA', props.district_id);
         }
       });
 
       map.on('mousemove', 'districts-fill', (e) => {
-        if (isDrawingMode) return;
+        if (isDrawingModeRef.current) return;
         if (e.features && e.features[0]) {
           map.getCanvas().style.cursor = 'pointer';
           const p = e.features[0].properties;
@@ -882,16 +1032,16 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
             ...p,
           });
           setHoverPos({ x: e.point.x, y: e.point.y });
-          onDistrictHover?.(p);
+          onDistrictHoverRef.current?.(p);
         }
       });
 
       map.on('mouseleave', 'districts-fill', () => {
-        if (isDrawingMode) return;
+        if (isDrawingModeRef.current) return;
         map.getCanvas().style.cursor = '';
         setHoveredEntity(null);
         setHoverPos(null);
-        onDistrictHover?.(null);
+        onDistrictHoverRef.current?.(null);
       });
     }
 
@@ -902,21 +1052,21 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
     if (!map.getSource(tSource)) {
       map.addSource(tSource, {
         type: 'geojson',
-        data: (filteredTalukasGeoJson || { type: 'FeatureCollection', features: [] }) as any,
+        data: (filteredTalukasGeoJsonRef.current || { type: 'FeatureCollection', features: [] }) as any,
       });
 
-      // 2.1 Taluka Polygon Fill (Assigned green #135D43, Unassigned neutral #0EA5E9)
+      // 2.1 Taluka Polygon Fill
       map.addLayer({
         id: 'talukas-fill',
         type: 'fill',
         source: tSource,
         layout: {
-          visibility: effectiveViewLevel === 'TALUKA' ? 'visible' : 'none',
+          visibility: initialLevel === 'TALUKA' ? 'visible' : 'none',
         },
         paint: {
           'fill-color': [
             'case',
-            ['==', ['get', 'taluka_id'], selectedTalukaId || ''],
+            ['==', ['get', 'taluka_id'], initialTalId],
             '#38BDF8',
             ['has', 'fill_color'],
             ['get', 'fill_color'],
@@ -928,7 +1078,7 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
           ],
           'fill-opacity': [
             'case',
-            ['==', ['get', 'taluka_id'], selectedTalukaId || ''],
+            ['==', ['get', 'taluka_id'], initialTalId],
             0.45,
             ['any', ['==', ['get', 'status'], 'ASSIGNED'], ['==', ['get', 'is_assigned'], true]],
             0.35,
@@ -942,81 +1092,55 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
         id: 'talukas-context-line',
         type: 'line',
         source: tSource,
-        layout: { visibility: 'none' },
+        layout: { visibility: initialLevel === 'VILLAGE' ? 'visible' : 'none' },
         paint: {
           'line-color': '#0F172A',
           'line-width': 2.5,
         },
       });
 
-      // 2.3 Taluka Primary Borders (Thinner clean outlines in Taluka View: 1.8px)
+      // 2.3 Taluka Primary Borders
       map.addLayer({
         id: 'talukas-borders',
         type: 'line',
         source: tSource,
         layout: {
-          visibility: effectiveViewLevel === 'TALUKA' ? 'visible' : 'none',
+          visibility: initialLevel === 'TALUKA' ? 'visible' : 'none',
           'line-join': 'round',
           'line-cap': 'round',
         },
         paint: {
           'line-color': [
             'case',
-            ['==', ['get', 'taluka_id'], selectedTalukaId || ''],
+            ['==', ['get', 'taluka_id'], initialTalId],
             '#2563EB',
             '#000000',
           ],
           'line-width': [
             'case',
-            ['==', ['get', 'taluka_id'], selectedTalukaId || ''],
+            ['==', ['get', 'taluka_id'], initialTalId],
             3.2,
             1.8,
           ],
         },
       });
 
-      // 2.4 Taluka Names & Labels (Clear readable centered labels with white halo)
-      map.addLayer({
-        id: 'talukas-labels',
-        type: 'symbol',
-        source: tSource,
-        layout: {
-          visibility: effectiveViewLevel === 'TALUKA' ? 'visible' : 'none',
-          'text-field': ['coalesce', ['get', 'name_gu'], ['get', 'name_en'], ''],
-          'text-size': [
-            'interpolate',
-            ['linear'],
-            ['zoom'],
-            7, 10,
-            9, 11,
-            11, 13,
-            13, 15,
-          ],
-          'text-offset': [0, 0],
-          'text-anchor': 'center',
-          'text-max-width': 8,
-          'text-allow-overlap': false,
-        },
-        paint: {
-          'text-color': '#0F172A',
-          'text-halo-color': '#FFFFFF',
-          'text-halo-width': 2.0,
-        },
-      });
-
       // Taluka Interaction Handlers
       map.on('click', 'talukas-fill', (e) => {
-        if (isDrawingMode) return;
+        if (isDrawingModeRef.current) return;
         if (e.features && e.features[0]) {
           const props = e.features[0].properties;
           setInternalSelectedTaluka(props);
-          onTalukaSelect?.(props);
+          onTalukaSelectRef.current?.(props);
 
-          // If in Village View or clicked while viewing villages, auto-fetch and display village polygons
-          if (effectiveViewLevel === 'VILLAGE' && props.taluka_id) {
-            adminService.getTalukaVillagesGeoJson(apiBaseUrl, props.taluka_id).then((vData) => {
+          if (effectiveViewLevelRef.current === 'VILLAGE' && props.taluka_id) {
+            const reqId = ++switchReqIdRef.current;
+            adminService.getTalukaVillagesGeoJson(apiBaseUrlRef.current, props.taluka_id).then((vData) => {
+              if (!isMountedRef.current || switchReqIdRef.current !== reqId || mapInstanceRef.current !== map || !isMapReadyRef.current) {
+                return;
+              }
               setInternalVillagesGeoJson(vData);
-              const vSrc: any = map.getSource('taluka-villages-source');
+              const vSrc = map.getSource('taluka-villages-source') as maplibregl.GeoJSONSource | undefined;
               if (vSrc && vData) vSrc.setData(vData);
               applyLayerVisibilities('VILLAGE');
               updateLayerStyles('VILLAGE');
@@ -1038,35 +1162,42 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
           const dName = props.district_name_gu || props.district_name || props.district_name_en || '';
           const vCount = props.village_count || 0;
 
+          const iconPin = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#135D43" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>';
+          const iconBuilding = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#64748B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"/><path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/><path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"/></svg>';
+          const iconTag = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#64748B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/></svg>';
+          const iconVillages = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#0284C7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>';
+          const iconClipboard = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#64748B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>';
+          const iconLayersWhite = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>';
+
           const popupNode = document.createElement('div');
           popupNode.style.fontFamily = 'inherit';
           popupNode.style.padding = '4px 6px';
           popupNode.style.minWidth = '180px';
           popupNode.innerHTML = `
-            <div style="font-weight: 800; font-size: 13px; color: #0F172A; border-bottom: 1px solid #E2E8F0; padding-bottom: 4px; display: flex; align-items: center; justify-content: space-between;">
-              <span>📍 ${tName}</span>
+            <div style="font-weight: 800; font-size: 13px; color: #0F172A; border-bottom: 1px solid #E2E8F0; padding-bottom: 4px; display: flex; align-items: center; justify-content: space-between; gap: 6px;">
+              <span style="display: inline-flex; align-items: center; gap: 4px;">${iconPin}<span>${tName}</span></span>
               <span style="font-size: 10px; color: #64748B; font-weight: 500;">(${tNameEn})</span>
             </div>
             <div style="margin-top: 6px; font-size: 11.5px; display: flex; justify-content: space-between; align-items: center;">
-              <span style="color: #64748B;">🏛️ જિલ્લો (District):</span>
+              <span style="color: #64748B; display: inline-flex; align-items: center; gap: 4px;">${iconBuilding}<span>જિલ્લો (District):</span></span>
               <span style="font-weight: 700; color: #135D43; background: #E8F5E9; padding: 1px 6px; border-radius: 4px;">${dName}</span>
             </div>
             <div style="margin-top: 4px; font-size: 11px; display: flex; justify-content: space-between; align-items: center; color: #475569;">
-              <span>🏷️ કોડ (Code):</span>
+              <span style="display: inline-flex; align-items: center; gap: 4px;">${iconTag}<span>કોડ (Code):</span></span>
               <span style="font-family: monospace; font-weight: 600; color: #0F172A;">${props.code || '-'}</span>
             </div>
             <div style="margin-top: 4px; font-size: 11px; display: flex; justify-content: space-between; align-items: center; color: #475569;">
-              <span>🏘️ ગામો (Villages):</span>
+              <span style="display: inline-flex; align-items: center; gap: 4px;">${iconVillages}<span>ગામો (Villages):</span></span>
               <span style="font-weight: 700; color: #0284C7;">${vCount}</span>
             </div>
             <div style="margin-top: 4px; font-size: 11px; display: flex; justify-content: space-between; align-items: center;">
-              <span style="color: #64748B;">📋 સોંપણી સ્થિતિ:</span>
+              <span style="color: #64748B; display: inline-flex; align-items: center; gap: 4px;">${iconClipboard}<span>સોંપણી સ્થિતિ:</span></span>
               <span style="font-weight: 700; color: ${props.is_assigned || props.status === 'ASSIGNED' ? '#135D43' : '#64748B'}; background: ${props.is_assigned || props.status === 'ASSIGNED' ? '#DCFCE7' : '#F1F5F9'}; padding: 1px 6px; border-radius: 4px; border: 1px solid ${props.is_assigned || props.status === 'ASSIGNED' ? '#86EFAC' : '#E2E8F0'};">
                 ${props.is_assigned || props.status === 'ASSIGNED' ? 'સોંપાયેલ (Assigned)' : 'બાકી (Unassigned)'}
               </span>
             </div>
             <button id="btn-drill-villages" style="margin-top: 8px; width: 100%; background: #135D43; color: white; border: none; border-radius: 4px; padding: 5px 8px; font-weight: 700; font-size: 11px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 4px;">
-              <span>🏘️ ગામ સીમાઓ જુઓ (View Village Boundaries)</span>
+              ${iconLayersWhite}<span>ગામ સીમાઓ જુઓ (View Village Boundaries)</span>
             </button>
           `;
 
@@ -1074,8 +1205,8 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
           if (drillBtn) {
             drillBtn.addEventListener('click', () => {
               if (clickPopupRef.current) clickPopupRef.current.remove();
-              onTalukaSelect?.(props);
-              handleSwitchLevel('VILLAGE', props.district_id, props);
+              onTalukaSelectRef.current?.(props);
+              handleSwitchLevelRef.current('VILLAGE', props.district_id, props);
             });
           }
 
@@ -1088,7 +1219,7 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
       });
 
       map.on('mousemove', 'talukas-fill', (e) => {
-        if (isDrawingMode) return;
+        if (isDrawingModeRef.current) return;
         if (e.features && e.features[0]) {
           map.getCanvas().style.cursor = 'pointer';
           setHoveredEntity({
@@ -1100,7 +1231,7 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
       });
 
       map.on('mouseleave', 'talukas-fill', () => {
-        if (isDrawingMode) return;
+        if (isDrawingModeRef.current) return;
         map.getCanvas().style.cursor = '';
         setHoveredEntity(null);
         setHoverPos(null);
@@ -1114,7 +1245,7 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
     if (!map.getSource(vSource)) {
       map.addSource(vSource, {
         type: 'geojson',
-        data: (filteredVillagesGeoJson || { type: 'FeatureCollection', features: [] }) as any,
+        data: (filteredVillagesGeoJsonRef.current || { type: 'FeatureCollection', features: [] }) as any,
       });
 
       // 3.1 Village Polygon Fill
@@ -1122,11 +1253,11 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
         id: 'villages-fill',
         type: 'fill',
         source: vSource,
-        layout: { visibility: 'none' },
+        layout: { visibility: initialLevel === 'VILLAGE' ? 'visible' : 'none' },
         paint: {
           'fill-color': [
             'case',
-            ['==', ['get', 'village_id'], selectedVillageId || ''],
+            ['==', ['get', 'village_id'], initialVilId],
             '#38BDF8',
             ['has', 'fill_color'],
             ['get', 'fill_color'],
@@ -1136,7 +1267,7 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
           ],
           'fill-opacity': [
             'case',
-            ['==', ['get', 'village_id'], selectedVillageId || ''],
+            ['==', ['get', 'village_id'], initialVilId],
             0.85,
             ['has', 'fill_opacity'],
             ['get', 'fill_opacity'],
@@ -1145,20 +1276,20 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
         },
       });
 
-      // 3.2 Village Primary Borders (Solid sharp outlines in Village View)
+      // 3.2 Village Primary Borders
       map.addLayer({
         id: 'villages-borders',
         type: 'line',
         source: vSource,
         layout: {
-          visibility: 'none',
+          visibility: initialLevel === 'VILLAGE' ? 'visible' : 'none',
           'line-join': 'round',
           'line-cap': 'round',
         },
         paint: {
           'line-color': [
             'case',
-            ['==', ['get', 'village_id'], selectedVillageId || ''],
+            ['==', ['get', 'village_id'], initialVilId],
             '#1D4ED8',
             ['has', 'border_color'],
             ['get', 'border_color'],
@@ -1166,28 +1297,24 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
           ],
           'line-width': [
             'case',
-            ['==', ['get', 'village_id'], selectedVillageId || ''],
+            ['==', ['get', 'village_id'], initialVilId],
             3.5,
             1.2,
           ],
         },
       });
 
-      // Village Interaction Handlers
+      // Village Interaction Handler: select & highlight while strictly preserving current zoom/pan/bearing/pitch
       map.on('click', 'villages-fill', (e) => {
-        if (isDrawingMode) return;
+        if (isDrawingModeRef.current) return;
         if (e.features && e.features[0]) {
           const props = e.features[0].properties;
-          onVillageSelect?.(props);
-          const b = getGeometryBounds(e.features[0].geometry);
-          if (b) {
-            map.fitBounds(b, { padding: 50, maxZoom: 15, duration: 600 });
-          }
+          onVillageSelectRef.current?.(props);
         }
       });
 
       map.on('mousemove', 'villages-fill', (e) => {
-        if (isDrawingMode) return;
+        if (isDrawingModeRef.current) return;
         if (e.features && e.features[0]) {
           map.getCanvas().style.cursor = 'pointer';
           setHoveredEntity({
@@ -1199,7 +1326,7 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
       });
 
       map.on('mouseleave', 'villages-fill', () => {
-        if (isDrawingMode) return;
+        if (isDrawingModeRef.current) return;
         map.getCanvas().style.cursor = '';
         setHoveredEntity(null);
         setHoverPos(null);
@@ -1249,30 +1376,23 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
       });
     }
 
-    applyLayerVisibilities(effectiveViewLevel);
-    updateLayerStyles(effectiveViewLevel);
-  }, [
-    filteredGeoJson,
-    filteredTalukasGeoJson,
-    filteredVillagesGeoJson,
-    selectedDistrictId,
-    selectedTalukaId,
-    selectedVillageId,
-    effectiveViewLevel,
-    isDrawingMode,
-    onDistrictSelect,
-    onTalukaSelect,
-    onVillageSelect,
-    applyLayerVisibilities,
-    updateLayerStyles,
-  ]);
+    applyLayerVisibilities(initialLevel);
+    updateLayerStyles(initialLevel);
+  }, [applyLayerVisibilities, updateLayerStyles]);
 
-  // Initialize Map
+  const hasAutoFittedViewportRef = useRef<string>('');
+
+  // Initialize Map ONCE per Component Mount
   useEffect(() => {
+    isMountedRef.current = true;
+    isMapReadyRef.current = false;
+    hasAutoFittedViewportRef.current = '';
+
     if (!mapContainerRef.current || mapInstanceRef.current) return;
 
+    let map: maplibregl.Map | null = null;
     try {
-      const map = new maplibregl.Map({
+      map = new maplibregl.Map({
         container: mapContainerRef.current,
         style: FREE_OSM_STYLE,
         center: [GUJARAT_CENTER.lng, GUJARAT_CENTER.lat],
@@ -1291,57 +1411,124 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
         'top-right'
       );
 
-      // Drawing Click Handler
+      // Graceful network/tile error interception to avoid unhandled console floods
+      map.on('error', (evt: any) => {
+        const msg = String(evt?.error?.message || evt?.error || '');
+        if (msg.includes('Failed to fetch') || msg.includes('AbortError') || msg.includes('NetworkError')) {
+          return;
+        }
+        console.warn('MapLibre notice:', evt?.error || evt);
+      });
+
+      // Drawing Click Handler (reads ref so map never recreates on toggle)
       map.on('click', (e) => {
-        if (!isDrawingMode) return;
+        if (!isDrawingModeRef.current) return;
         setDrawVertices((prev) => [...prev, [e.lngLat.lng, e.lngLat.lat]]);
       });
 
       mapInstanceRef.current = map;
 
       map.on('load', () => {
-        map.resize();
-        setupAllSourcesAndLayers(map);
+        const activeMap = mapInstanceRef.current;
+        if (!isMountedRef.current || !activeMap || activeMap !== map) return;
+        isMapReadyRef.current = true;
+        activeMap.resize();
+        setupAllSourcesAndLayers(activeMap);
+
+        // Initial viewport fit if sub-level GeoJSON already arrived
+        const lvl = effectiveViewLevelRef.current;
+        if (lvl === 'VILLAGE' && filteredVillagesGeoJsonRef.current?.features?.length > 0) {
+          const b = getFeatureCollectionBounds(filteredVillagesGeoJsonRef.current);
+          if (b) {
+            hasAutoFittedViewportRef.current = `VILLAGE:${selectedTalukaIdRef.current || ''}`;
+            activeMap.fitBounds(b, { padding: 45, duration: 0 });
+          }
+        } else if (lvl === 'TALUKA' && filteredTalukasGeoJsonRef.current?.features?.length > 0) {
+          const b = getFeatureCollectionBounds(filteredTalukasGeoJsonRef.current);
+          if (b) {
+            hasAutoFittedViewportRef.current = `TALUKA:${selectedDistrictIdRef.current || ''}`;
+            activeMap.fitBounds(b, { padding: 40, duration: 0 });
+          }
+        }
       });
     } catch (err) {
       console.warn('MapLibre init notice:', err);
     }
 
     return () => {
+      isMountedRef.current = false;
+      isMapReadyRef.current = false;
+      ++switchReqIdRef.current;
+      if (clickPopupRef.current) {
+        clickPopupRef.current.remove();
+        clickPopupRef.current = null;
+      }
+      talukaMarkersRef.current.forEach(({ marker }) => marker.remove());
+      talukaMarkersRef.current = [];
+      villageMarkersRef.current.forEach(({ marker }) => marker.remove());
+      villageMarkersRef.current = [];
       if (mapInstanceRef.current) {
         mapInstanceRef.current.remove();
         mapInstanceRef.current = null;
       }
     };
-  }, [setupAllSourcesAndLayers, isDrawingMode]);
+  }, [setupAllSourcesAndLayers]);
 
-  // Sync data updates to sources
+  // Sync data updates to existing sources in-place without recreating map
   useEffect(() => {
     const map = mapInstanceRef.current;
-    if (!map) return;
+    if (!map || !isMapReadyRef.current) return;
 
-    const dSrc: any = map.getSource('gujarat-districts-source');
+    const emptyCollection: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
+
+    const dSrc = map.getSource('gujarat-districts-source') as maplibregl.GeoJSONSource | undefined;
     if (dSrc && filteredGeoJson) {
       dSrc.setData(filteredGeoJson);
     }
 
-    const tSrc: any = map.getSource('district-talukas-source');
+    const tSrc = map.getSource('district-talukas-source') as maplibregl.GeoJSONSource | undefined;
     if (tSrc) {
-      tSrc.setData(filteredTalukasGeoJson || { type: 'FeatureCollection', features: [] });
+      tSrc.setData(filteredTalukasGeoJson || emptyCollection);
     }
 
-    const vSrc: any = map.getSource('taluka-villages-source');
+    const vSrc = map.getSource('taluka-villages-source') as maplibregl.GeoJSONSource | undefined;
     if (vSrc) {
-      vSrc.setData(filteredVillagesGeoJson || { type: 'FeatureCollection', features: [] });
+      vSrc.setData(filteredVillagesGeoJson || emptyCollection);
     }
 
     applyLayerVisibilities(effectiveViewLevel);
     updateLayerStyles(effectiveViewLevel);
+
+    // Fit bounds ONLY once per distinct level/scope change (never resets on village selection or style re-color)
+    const villagesFc = filteredVillagesGeoJson;
+    const talukasFc = filteredTalukasGeoJson;
+    if (effectiveViewLevel === 'VILLAGE' && villagesFc && villagesFc.features.length > 0) {
+      const fitKey = `VILLAGE:${selectedTalukaId || ''}`;
+      if (hasAutoFittedViewportRef.current !== fitKey) {
+        hasAutoFittedViewportRef.current = fitKey;
+        const b = getFeatureCollectionBounds(villagesFc);
+        if (b) map.fitBounds(b, { padding: 45, duration: 600 });
+      }
+    } else if (effectiveViewLevel === 'TALUKA' && talukasFc && talukasFc.features.length > 0) {
+      const fitKey = `TALUKA:${selectedDistrictId || ''}`;
+      if (hasAutoFittedViewportRef.current !== fitKey) {
+        hasAutoFittedViewportRef.current = fitKey;
+        const distFeats = selectedDistrictId
+          ? talukasFc.features.filter((f: any) => f.properties?.district_id === selectedDistrictId)
+          : talukasFc.features;
+        if (distFeats.length > 0) {
+          const b = getFeatureCollectionBounds({ type: 'FeatureCollection', features: distFeats });
+          if (b) map.fitBounds(b, { padding: 40, duration: 600 });
+        }
+      }
+    }
   }, [
     filteredGeoJson,
     filteredTalukasGeoJson,
     filteredVillagesGeoJson,
     effectiveViewLevel,
+    selectedDistrictId,
+    selectedTalukaId,
     applyLayerVisibilities,
     updateLayerStyles,
   ]);
@@ -1640,16 +1827,19 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
           </span>
           <div className="flex items-center gap-1.5 shrink-0">
             {(selectedDistrictId
-              ? effectiveTalukasGeoJson.features.filter((f: any) => f.properties?.district_id === selectedDistrictId)
+              ? effectiveTalukasGeoJson.features.filter(
+                  (f: any) => String(f.properties?.district_id || '').toLowerCase() === String(selectedDistrictId).toLowerCase()
+                )
               : effectiveTalukasGeoJson.features.slice(0, 25)
             ).map((f: any) => {
               const tp = f.properties;
-              const isCurr = tp.taluka_id === selectedTalukaId;
+              const isCurr = Boolean(selectedTalukaId && String(tp.taluka_id || '').toLowerCase() === String(selectedTalukaId).toLowerCase());
               return (
                 <button
                   key={tp.taluka_id}
                   type="button"
                   onClick={() => {
+                    setInternalSelectedTaluka(tp);
                     onTalukaSelect?.(tp);
                     handleSwitchLevel('VILLAGE', tp.district_id, tp);
                   }}
@@ -1785,7 +1975,13 @@ export const GujaratStateMap: React.FC<GujaratStateMapProps> = ({
                 <div className="mt-2.5 flex gap-1.5">
                   <button
                     type="button"
-                    onClick={() => handleSwitchLevel('VILLAGE', activeTaluka?.district_id, activeTaluka)}
+                    onClick={() => {
+                      if (activeTaluka) {
+                        setInternalSelectedTaluka(activeTaluka);
+                        onTalukaSelect?.(activeTaluka);
+                      }
+                      handleSwitchLevel('VILLAGE', activeTaluka?.district_id || selectedDistrictId, activeTaluka);
+                    }}
                     className="w-full py-1.5 px-2.5 bg-[#135D43] text-white rounded-lg text-[11px] font-semibold hover:bg-[#0f4a35] transition-colors flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
                   >
                     <Layers className="w-3.5 h-3.5" />

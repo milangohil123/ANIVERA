@@ -6,7 +6,7 @@ import { Modal } from '../../components/common/Modal';
 import { StateView } from '../../components/common/StateView';
 import { KpiCard } from '../../components/common/KpiCard';
 import { useAuth } from '../../context/AuthContext';
-import { voService } from '../../services/voService';
+import { voService, cachedJsonFetch } from '../../services/voService';
 import {
   PawPrint,
   RotateCcw,
@@ -18,13 +18,9 @@ import {
   Activity,
   CheckCircle2,
   AlertCircle,
-  Calendar,
   ChevronRight,
   ShieldCheck,
-  User,
-  QrCode,
   Tag,
-  Clock,
 } from 'lucide-react';
 
 const SPECIES_NAMES_GU: Record<string, string> = {
@@ -79,18 +75,19 @@ export const VoAnimalsView: React.FC = () => {
   const [regUnavailReason, setRegUnavailReason] = useState('ક્ષેત્રીય કાર્યકર રજા પર છે અથવા અપ્રાપ્ય છે.');
   const [isSubmittingReg, setIsSubmittingReg] = useState(false);
 
-  const loadData = async () => {
-    setIsLoading(true);
+  const loadData = async (forceRefresh = false) => {
+    setIsLoading(animals.length === 0);
     setNotice(null);
     try {
-      const token = session?.accessToken || '';
       const [anmRes, vList, fList] = await Promise.all([
-        fetch(`${apiBaseUrl}/api/v1/animals?limit=150`, {
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-        }).then((r) => (r.ok ? r.json() : [])),
+        forceRefresh
+          ? fetch(`${apiBaseUrl}/api/v1/animals?limit=150`, {
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${session?.accessToken || ''}`,
+              },
+            }).then((r) => (r.ok ? r.json() : []))
+          : cachedJsonFetch<any[]>(apiBaseUrl, `/api/v1/animals?limit=150`, {}, 30000).catch(() => []),
         voService.listVillages(apiBaseUrl).catch(() => []),
         voService.listFarmers(apiBaseUrl, { limit: 150 }).catch(() => []),
       ]);
@@ -296,7 +293,7 @@ export const VoAnimalsView: React.FC = () => {
           <Button
             variant="outline"
             size="sm"
-            onClick={loadData}
+            onClick={() => loadData(true)}
             isLoading={isLoading}
             leftIcon={<RotateCcw className="w-3.5 h-3.5" />}
           >

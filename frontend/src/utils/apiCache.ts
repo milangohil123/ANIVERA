@@ -101,6 +101,21 @@ class ApiCache {
   }
 
   /**
+   * Invalidate multiple domain prefixes in a single pass.
+   */
+  invalidatePatterns(patterns: Array<string | RegExp>): void {
+    if (!patterns || patterns.length === 0) return;
+    for (const key of Array.from(this.cache.keys())) {
+      const hit = patterns.some((pattern) =>
+        typeof pattern === 'string' ? key.includes(pattern) : pattern.test(key)
+      );
+      if (hit) {
+        this.cache.delete(key);
+      }
+    }
+  }
+
+  /**
    * Clear all cached data (e.g. on logout or user switch).
    */
   clear(): void {

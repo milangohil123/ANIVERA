@@ -76,12 +76,33 @@ class AuthorizationService:
                 return cached_scope
 
         permissions = await self.repo.resolve_effective_permissions(user.id, user.role)
-        districts = await self.repo.get_assigned_districts(user.id, user.role)
-        talukas = await self.repo.get_assigned_talukas(user.id, user.role)
-        villages = await self.repo.get_assigned_villages(user.id, user.role)
-        farmers = await self.repo.get_linked_farmer_ids(user.id)
-        cooperatives, coop_villages = await self.repo.get_cooperative_scope(user.id)
-        is_vaccinator = await self.repo.has_approved_vaccinator_authorization(user.id)
+        role_upper = (user.role or "").upper()
+
+        # Role-selective scope resolution (preserves identical permissions & geographic restrictions while avoiding unused queries)
+        if role_upper in ("SUPER_ADMIN", "SYS_ADMIN", "ADMIN"):
+            districts, talukas, villages = set(), set(), set()
+            farmers = set()
+            cooperatives, coop_villages = set(), set()
+            is_vaccinator = False
+        elif role_upper == "FARMER":
+            districts, talukas, villages = set(), set(), set()
+            farmers = await self.repo.get_linked_farmer_ids(user.id)
+            cooperatives, coop_villages = set(), set()
+            is_vaccinator = False
+        elif role_upper in ("DAIRY_STAFF", "COOP", "COOPERATIVE"):
+            cooperatives, coop_villages = await self.repo.get_cooperative_scope(user.id)
+            districts = await self.repo.get_assigned_districts(user.id, user.role)
+            talukas = await self.repo.get_assigned_talukas(user.id, user.role)
+            villages = await self.repo.get_assigned_villages(user.id, user.role)
+            farmers = set()
+            is_vaccinator = False
+        else:
+            districts = await self.repo.get_assigned_districts(user.id, user.role)
+            talukas = await self.repo.get_assigned_talukas(user.id, user.role)
+            villages = await self.repo.get_assigned_villages(user.id, user.role)
+            farmers = set()
+            cooperatives, coop_villages = set(), set()
+            is_vaccinator = await self.repo.has_approved_vaccinator_authorization(user.id)
 
         scope = UserScope(
             user_id=user.id,

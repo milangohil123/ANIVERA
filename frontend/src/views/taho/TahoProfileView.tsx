@@ -6,33 +6,32 @@ import { Button } from '../../components/common/Button';
 import { StatusChip } from '../../components/common/StatusChip';
 import { transliterateToGujarati } from '../../utils/transliterateGujarati';
 import {
-  User,
   Shield,
   MapPin,
-  Mail,
-  Phone,
   Briefcase,
-  Layers,
   KeyRound,
-  CheckCircle2,
-  Calendar,
   ChevronRight,
 } from 'lucide-react';
 
 export const TahoProfileView: React.FC = () => {
   const { profile, session, apiBaseUrl } = useAuth();
   const [overview, setOverview] = useState<any | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
     adminService
       .getTahoOverview(apiBaseUrl)
       .then((ov) => setOverview(ov))
-      .catch((err) => console.warn('Profile overview note:', err))
-      .finally(() => setIsLoading(false));
+      .catch((err) => console.warn('Profile overview note:', err));
   }, [apiBaseUrl]);
 
-  const userObj = profile || session?.user || {};
+  const displayName = profile?.full_name || session?.user?.fullName || 'તાલુકા પશુપાલન અધિકારી';
+  const username = profile?.username || session?.user?.username || 'taho';
+  const roleLabel = profile?.role || session?.user?.role || 'TAHO';
+  const designation = profile?.designation || session?.user?.designation || 'તાલુકા પશુપાલન અધિકારી (TAHO)';
+  const organisation = profile?.organisation || session?.user?.organisation || 'પશુપાલન નિયામકની કચેરી, ગુજરાત સરકાર';
+  const email = profile?.email || '-';
+  const mobile = profile?.mobile_e164 || session?.user?.mobileE164 || '-';
+
   const talukaName = overview?.taluka_name_gu || (overview?.taluka_name_en ? transliterateToGujarati(overview.taluka_name_en) : 'તાલુકો');
   const districtName = overview?.district_name_gu || (overview?.district_name_en ? transliterateToGujarati(overview.district_name_en) : 'જિલ્લો');
 
@@ -51,14 +50,14 @@ export const TahoProfileView: React.FC = () => {
       <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs flex items-center justify-between">
         <div className="flex items-center gap-3">
           <div className="w-12 h-12 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center font-bold text-lg font-heading">
-            {userObj.fullName?.[0] || userObj.full_name?.[0] || 'T'}
+            {displayName.charAt(0) || 'T'}
           </div>
           <div>
             <h1 className="text-lg font-bold font-heading text-slate-900">
-              {userObj.fullName || userObj.full_name || 'તાલુકા પશુપાલન અધિકારી'}
+              {displayName}
             </h1>
             <p className="text-xs text-slate-500 font-mono">
-              @{userObj.username} • {userObj.role || 'TAHO'}
+              @{username} • {roleLabel}
             </p>
           </div>
         </div>
@@ -111,25 +110,25 @@ export const TahoProfileView: React.FC = () => {
           <div>
             <span className="text-slate-500 block mb-0.5">સત્તાવાર હોદ્દો:</span>
             <span className="font-semibold text-slate-900">
-              {userObj.designation || 'તાલુકા પશુપાલન અધિકારી (TAHO)'}
+              {designation}
             </span>
           </div>
 
           <div>
             <span className="text-slate-500 block mb-0.5">સંસ્થા / વિભાગ:</span>
             <span className="font-semibold text-slate-900">
-              {userObj.organisation || 'પશુપાલન નિયામકની કચેરી, ગુજરાત સરકાર'}
+              {organisation}
             </span>
           </div>
 
           <div>
             <span className="text-slate-500 block mb-0.5">સત્તાવાર ઇમેઇલ:</span>
-            <span className="font-mono text-slate-800">{userObj.email || '-'}</span>
+            <span className="font-mono text-slate-800">{email}</span>
           </div>
 
           <div>
             <span className="text-slate-500 block mb-0.5">મોબાઇલ નંબર:</span>
-            <span className="font-mono text-slate-800">{userObj.mobile || userObj.mobile_e164 || '-'}</span>
+            <span className="font-mono text-slate-800">{mobile}</span>
           </div>
         </div>
       </Card>

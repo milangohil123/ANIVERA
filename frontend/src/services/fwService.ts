@@ -12,6 +12,8 @@
  */
 import { authService } from './authService';
 import { syncController, type DeviceInfo } from './syncController';
+import { apiCache } from '../utils/apiCache';
+import { invalidateCacheForMutation } from '../lib/queryClient';
 
 export interface FWVillageItem {
   id: string;
@@ -270,6 +272,9 @@ async function authFetch(
   path: string,
   options: RequestInit = {}
 ): Promise<Response> {
+  const method = (options.method || 'GET').toUpperCase();
+  const isMutation = ['POST', 'PUT', 'DELETE', 'PATCH'].includes(method);
+
   let token = await authService.getValidAccessToken(apiBaseUrl);
   if (!token) {
     const session = authService.getSession();
@@ -294,17 +299,36 @@ async function authFetch(
     }
   }
 
+  if (isMutation && res.ok) {
+    invalidateCacheForMutation(path);
+  }
+
   return res;
+}
+
+async function cachedFwGet<T>(apiBaseUrl: string, path: string, errMsg: string, ttlMs = 30000): Promise<T> {
+  const session = authService.getSession();
+  const userPrefix = session?.user?.id || 'guest';
+  return apiCache.fetchWithCache<T>(
+    `${apiBaseUrl}${path}`,
+    async () => {
+      const res = await authFetch(apiBaseUrl, path);
+      if (!res.ok) throw new Error(errMsg);
+      return res.json();
+    },
+    { ttlMs, userTokenPrefix: userPrefix }
+  );
 }
 
 export const fwService = {
   // 1. Assigned Villages (Server Scoped)
   async listAssignedVillages(apiBaseUrl: string): Promise<FWVillageItem[]> {
-    const res = await authFetch(apiBaseUrl, `/api/v1/administration/villages?limit=200`);
-    if (!res.ok) {
-      throw new Error(`ફાળવેલા ગામની યાદી મેળવવામાં નિષ્ફળ: HTTP ${res.status}`);
-    }
-    return res.json();
+    return cachedFwGet<FWVillageItem[]>(
+      apiBaseUrl,
+      `/api/v1/administration/villages?limit=200`,
+      `ફાળવેલા ગામની યાદી મેળવવામાં નિષ્ફળ`,
+      120000
+    );
   },
 
   // 2. Farmers (Scoped to Village)

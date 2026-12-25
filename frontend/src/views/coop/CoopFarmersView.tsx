@@ -23,7 +23,6 @@ import {
   ChevronRight,
   ArrowRight,
   Trash2,
-  Building2,
   Phone,
 } from 'lucide-react';
 

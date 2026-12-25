@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { farmerService, formatApiError, type FarmerAnimalItem } from '../../services/farmerService';
+import { formatApiError, type FarmerAnimalItem } from '../../services/farmerService';
 import { healthWorkflowService } from '../../services/healthWorkflowService';
 import { Button } from '../../components/common/Button';
 import {
@@ -10,7 +10,6 @@ import {
   X,
   Camera,
   MapPin,
-  Upload,
   Trash2,
   HelpCircle,
   AlertTriangle,

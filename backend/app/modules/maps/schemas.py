@@ -61,3 +61,75 @@ class MapLayersResponse(BaseModel):
     surveillance_layer: Dict[str, VillageSurveillanceMapItem] = Field(..., alias="surveillanceLayer")
     vaccination_layer: Dict[str, VillageVaccinationMapItem] = Field(..., alias="vaccinationLayer")
 
+
+class SpeciesPopulationItem(BaseModel):
+    """Aggregated species-level animal count and percentage share."""
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
+    species_code: str
+    name_gu: str
+    name_en: str
+    count: int = 0
+    percentage: float = 0.0
+
+
+class LocationPopulationItem(BaseModel):
+    """Sub-location (taluka or village) animal count breakdown with per-species counts."""
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
+    location_id: uuid.UUID
+    code: Optional[str] = None
+    name_gu: str
+    name_en: str
+    total_animals: int = 0
+    species_counts: Dict[str, int] = Field(default_factory=dict)
+
+
+class BreedPopulationItem(BaseModel):
+    """Breed-level animal count derived from configured breed master data."""
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
+    breed_id: Optional[uuid.UUID] = None
+    breed_name_gu: str
+    breed_name_en: str
+    species_code: str
+    count: int = 0
+    percentage: float = 0.0
+
+
+class VillageAnimalSummaryItem(BaseModel):
+    """Registered active animal item shown for an authorized selected village."""
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
+    id: uuid.UUID
+    animal_code: Optional[str] = None
+    bharat_pashudhan_tag: Optional[str] = None
+    species_code: str
+    species_name_gu: str
+    breed_name_gu: Optional[str] = None
+    sex: str = "UNKNOWN"
+    age_months_estimate: Optional[int] = None
+    farmer_name: Optional[str] = None
+
+
+class MapAnimalPopulationResponse(BaseModel):
+    """Strict parent-child scoped animal population analytics for map drawers."""
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
+    scope_level: str
+    district_id: Optional[uuid.UUID] = None
+    district_name_gu: Optional[str] = None
+    taluka_id: Optional[uuid.UUID] = None
+    taluka_name_gu: Optional[str] = None
+    village_id: Optional[uuid.UUID] = None
+    village_name_gu: Optional[str] = None
+    species_filter: Optional[str] = None
+    total_animals: int = 0
+    species_breakdown: List[SpeciesPopulationItem] = Field(default_factory=list)
+    taluka_breakdown: List[LocationPopulationItem] = Field(default_factory=list)
+    village_breakdown: List[LocationPopulationItem] = Field(default_factory=list)
+    breed_breakdown: List[BreedPopulationItem] = Field(default_factory=list)
+    village_animals: List[VillageAnimalSummaryItem] = Field(default_factory=list)
+    village_animals_truncated: bool = False
+
+

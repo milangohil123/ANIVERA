@@ -9,6 +9,7 @@
  */
 import { authService } from './authService';
 import { apiCache } from '../utils/apiCache';
+import { invalidateCacheForMutation } from '../lib/queryClient';
 
 export interface DistrictSummary {
   id: string;
@@ -37,6 +38,62 @@ export interface DistrictItem {
   name_en: string;
   name_hi?: string;
   active: boolean;
+}
+
+export interface MapSpeciesPopulationItem {
+  species_code: string;
+  name_gu: string;
+  name_en: string;
+  count: number;
+  percentage: number;
+}
+
+export interface MapLocationPopulationItem {
+  location_id: string;
+  code?: string;
+  name_gu: string;
+  name_en: string;
+  total_animals: number;
+  species_counts: Record<string, number>;
+}
+
+export interface MapBreedPopulationItem {
+  breed_id?: string;
+  breed_name_gu: string;
+  breed_name_en: string;
+  species_code: string;
+  count: number;
+  percentage: number;
+}
+
+export interface MapVillageAnimalSummaryItem {
+  id: string;
+  animal_code?: string;
+  bharat_pashudhan_tag?: string;
+  species_code: string;
+  species_name_gu: string;
+  breed_name_gu?: string;
+  sex: string;
+  age_months_estimate?: number;
+  farmer_name?: string;
+}
+
+export interface MapAnimalPopulationData {
+  scope_level: string;
+  district_id?: string;
+  district_name_gu?: string;
+  taluka_id?: string;
+  taluka_name_gu?: string;
+  village_id?: string;
+  village_name_gu?: string;
+  species_filter?: string;
+  total_animals: number;
+  species_breakdown: MapSpeciesPopulationItem[];
+  taluka_breakdown: MapLocationPopulationItem[];
+  village_breakdown: MapLocationPopulationItem[];
+  breed_breakdown: MapBreedPopulationItem[];
+  village_animals: MapVillageAnimalSummaryItem[];
+  village_animals_truncated: boolean;
 }
 
 export interface SuperAdminChartsData {
@@ -200,7 +257,7 @@ async function authFetch(apiBaseUrl: string, path: string, options: RequestInit 
   }
 
   if (isMutation && res.ok) {
-    apiCache.invalidate();
+    invalidateCacheForMutation(path);
   }
 
   return res;
@@ -815,30 +872,36 @@ export const adminService = {
   },
 
   async getDistrictTalukasGeoJson(apiBaseUrl: string, districtId?: string): Promise<any> {
-    // 1. Fetch live Talukas GeoJSON from backend API with real database assignment status
+    // 1. Fetch live Talukas GeoJSON via cachedJsonFetch (10m TTL + in-flight deduplication)
     const url = districtId
       ? `/api/v1/maps/talukas-geojson?district_id=${districtId}`
       : `/api/v1/maps/talukas-geojson`;
     try {
-      const res = await authFetch(apiBaseUrl, url);
-      if (res.ok) {
-        const data = await res.json();
-        if (data && data.features && data.features.length >= (districtId ? 1 : 50)) {
-          return data;
-        }
+      const data = await cachedJsonFetch<any>(apiBaseUrl, url, {}, 600000);
+      if (data && data.features && data.features.length >= (districtId ? 1 : 50)) {
+        return data;
       }
     } catch (e) {
       console.warn('API talukas fetch error, falling back to static cache:', e);
     }
 
-    // 2. Fallback to static cache with all 226 verified Gujarat talukas (filtered by district if specified)
+    // 2. Cached fallback to static GeoJSON asset
     try {
-      const localRes = await fetch('/data/gujarat_talukas.geojson');
-      if (localRes.ok) {
-        const fullTalukas = await localRes.json();
+      const staticCacheKey = `static:/data/gujarat_talukas.geojson`;
+      const fullTalukas = await apiCache.fetchWithCache<any>(
+        staticCacheKey,
+        async () => {
+          const localRes = await fetch('/data/gujarat_talukas.geojson');
+          if (!localRes.ok) throw new Error(`HTTP ${localRes.status}`);
+          return localRes.json();
+        },
+        { ttlMs: 600000, userTokenPrefix: 'static' }
+      );
+      if (fullTalukas) {
         if (districtId) {
+          const targetDid = districtId.toLowerCase();
           const filtered = (fullTalukas.features || []).filter(
-            (f: any) => f.properties?.district_id === districtId
+            (f: any) => String(f.properties?.district_id || '').toLowerCase() === targetDid
           );
           return { type: 'FeatureCollection', features: filtered };
         }
@@ -852,39 +915,77 @@ export const adminService = {
   },
 
   async getDistrictVillagesGeoJson(apiBaseUrl: string, districtId: string): Promise<any> {
-    return cachedJsonFetch<any>(
+    const data = await cachedJsonFetch<any>(
       apiBaseUrl,
-      `/api/v1/maps/districts/${districtId}/villages-geojson`,
+      `/api/v1/maps/districts/${encodeURIComponent(districtId)}/villages-geojson`,
       {},
       600000
     );
+    const targetDid = districtId.toLowerCase();
+    return {
+      ...data,
+      type: 'FeatureCollection',
+      features: (data?.features || []).filter(
+        (f: any) => !f?.properties?.district_id || String(f.properties.district_id).toLowerCase() === targetDid
+      ),
+    };
   },
 
-  async getTalukaVillagesGeoJson(apiBaseUrl: string, talukaId: string): Promise<any> {
-    return cachedJsonFetch<any>(
+  async getTalukaVillagesGeoJson(apiBaseUrl: string, talukaId: string, districtId?: string): Promise<any> {
+    const qs = districtId ? `?district_id=${encodeURIComponent(districtId)}` : '';
+    const data = await cachedJsonFetch<any>(
       apiBaseUrl,
-      `/api/v1/maps/talukas/${talukaId}/villages-geojson`,
+      `/api/v1/maps/talukas/${encodeURIComponent(talukaId)}/villages-geojson${qs}`,
       {},
       600000
+    );
+    const targetTid = talukaId.toLowerCase();
+    const targetDid = districtId?.toLowerCase();
+    return {
+      ...data,
+      type: 'FeatureCollection',
+      features: (data?.features || []).filter((f: any) => {
+        const fTid = String(f?.properties?.taluka_id || '').toLowerCase();
+        const fDid = String(f?.properties?.district_id || '').toLowerCase();
+        if (fTid && fTid !== targetTid) return false;
+        if (targetDid && fDid && fDid !== targetDid) return false;
+        return true;
+      }),
+    };
+  },
+
+  async getMapAnimalPopulation(
+    apiBaseUrl: string,
+    params?: {
+      districtId?: string;
+      talukaId?: string;
+      villageId?: string;
+      speciesCode?: string;
+    }
+  ): Promise<MapAnimalPopulationData> {
+    const q = new URLSearchParams();
+    if (params?.districtId) q.set('district_id', params.districtId);
+    if (params?.talukaId) q.set('taluka_id', params.talukaId);
+    if (params?.villageId) q.set('village_id', params.villageId);
+    if (params?.speciesCode) q.set('species_code', params.speciesCode);
+    const qs = q.toString() ? `?${q.toString()}` : '';
+    return cachedJsonFetch<MapAnimalPopulationData>(
+      apiBaseUrl,
+      `/api/v1/maps/animal-population-analytics${qs}`,
+      {},
+      30000
     );
   },
 
   async getGeographicQualityAudit(apiBaseUrl: string): Promise<any> {
-    const res = await authFetch(apiBaseUrl, `/api/v1/administration/super-admin/geodata/quality-audit`);
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'નિષ્ફળ' }));
-      throw new Error(err.detail || `ભૌગોલિક ડેટા ગુણવત્તા ઓડિટ મેળવવામાં નિષ્ફળ: HTTP ${res.status}`);
-    }
-    return res.json();
+    return cachedJsonFetch<any>(apiBaseUrl, `/api/v1/administration/super-admin/geodata/quality-audit`, {}, 60000);
   },
 
   // ---------------------------------------------------------------------------
   // Email Delivery Logs
   // ---------------------------------------------------------------------------
   async getEmailLogs(apiBaseUrl: string, limit = 50, offset = 0): Promise<any> {
-    const res = await authFetch(apiBaseUrl, `/api/v1/administration/super-admin/email-logs?limit=${limit}&offset=${offset}`);
-    if (!res.ok) throw new Error('ઇમેઇલ લોગ મેળવવામાં નિષ્ફળ');
-    return res.json();
+    return cachedJsonFetch<any>(apiBaseUrl, `/api/v1/administration/super-admin/email-logs?limit=${limit}&offset=${offset}`, {}, 15000);
   },
 
   async retryEmailLog(apiBaseUrl: string, logId: string): Promise<any> {
@@ -899,15 +1000,11 @@ export const adminService = {
   // DAHO Multi-District & Taluka/TAHO Management
   // ---------------------------------------------------------------------------
   async getDahoAssignedDistricts(apiBaseUrl: string): Promise<any[]> {
-    const res = await authFetch(apiBaseUrl, `/api/v1/administration/daho/assigned-districts`);
-    if (!res.ok) throw new Error('નિયુક્ત જિલ્લાઓ મેળવવામાં નિષ્ફળ');
-    return res.json();
+    return cachedJsonFetch<any[]>(apiBaseUrl, `/api/v1/administration/daho/assigned-districts`, {}, 120000);
   },
 
   async getDahoDistrictOverview(apiBaseUrl: string, districtId: string): Promise<any> {
-    const res = await authFetch(apiBaseUrl, `/api/v1/administration/daho/district-overview?district_id=${districtId}`);
-    if (!res.ok) throw new Error('જિલ્લા વિહંગાવલોકન મેળવવામાં નિષ્ફળ');
-    return res.json();
+    return cachedJsonFetch<any>(apiBaseUrl, `/api/v1/administration/daho/district-overview?district_id=${districtId}`, {}, 30000);
   },
 
   async getDahoAnimals(
@@ -922,9 +1019,7 @@ export const adminService = {
     if (params?.talukaId) q.set('taluka_id', params.talukaId);
     if (params?.page) q.set('page', String(params.page));
     if (params?.pageSize) q.set('page_size', String(params.pageSize));
-    const res = await authFetch(apiBaseUrl, `/api/v1/administration/daho/animals?${q.toString()}`);
-    if (!res.ok) throw new Error('પશુ નોંધણી યાદી મેળવવામાં નિષ્ફળ');
-    return res.json();
+    return cachedJsonFetch(apiBaseUrl, `/api/v1/administration/daho/animals?${q.toString()}`, {}, 20000);
   },
 
   async getDahoFarmers(
@@ -938,21 +1033,15 @@ export const adminService = {
     if (params?.talukaId) q.set('taluka_id', params.talukaId);
     if (params?.page) q.set('page', String(params.page));
     if (params?.pageSize) q.set('page_size', String(params.pageSize));
-    const res = await authFetch(apiBaseUrl, `/api/v1/administration/daho/farmers?${q.toString()}`);
-    if (!res.ok) throw new Error('ખેડૂત યાદી મેળવવામાં નિષ્ફળ');
-    return res.json();
+    return cachedJsonFetch(apiBaseUrl, `/api/v1/administration/daho/farmers?${q.toString()}`, {}, 20000);
   },
 
   async getDahoDiseaseAlerts(apiBaseUrl: string, districtId: string): Promise<any[]> {
-    const res = await authFetch(apiBaseUrl, `/api/v1/administration/daho/disease-alerts?district_id=${districtId}`);
-    if (!res.ok) throw new Error('રોગ સર્વેલન્સ ચેતવણીઓ મેળવવામાં નિષ્ફળ');
-    return res.json();
+    return cachedJsonFetch<any[]>(apiBaseUrl, `/api/v1/administration/daho/disease-alerts?district_id=${districtId}`, {}, 20000);
   },
 
   async getDahoGisQuality(apiBaseUrl: string, districtId: string): Promise<any> {
-    const res = await authFetch(apiBaseUrl, `/api/v1/administration/daho/gis-quality?district_id=${districtId}`);
-    if (!res.ok) throw new Error('GIS ગુણવત્તા ઓડિટ મેળવવામાં નિષ્ફળ');
-    return res.json();
+    return cachedJsonFetch<any>(apiBaseUrl, `/api/v1/administration/daho/gis-quality?district_id=${districtId}`, {}, 60000);
   },
 
   async getDahoVaccinationRecords(
@@ -965,9 +1054,7 @@ export const adminService = {
     if (params?.talukaId) q.set('taluka_id', params.talukaId);
     if (params?.page) q.set('page', String(params.page));
     if (params?.pageSize) q.set('page_size', String(params.pageSize));
-    const res = await authFetch(apiBaseUrl, `/api/v1/administration/daho/vaccination-records?${q.toString()}`);
-    if (!res.ok) throw new Error('રસીકરણ રેકોર્ડ્સ મેળવવામાં નિષ્ફળ');
-    return res.json();
+    return cachedJsonFetch(apiBaseUrl, `/api/v1/administration/daho/vaccination-records?${q.toString()}`, {}, 20000);
   },
 
   async getDahoTalukas(apiBaseUrl: string, districtId: string): Promise<any[]> {
@@ -1034,9 +1121,7 @@ export const adminService = {
   // TAHO Operational Portal
   // ---------------------------------------------------------------------------
   async listTahoAssignedTalukas(apiBaseUrl: string): Promise<any[]> {
-    const res = await authFetch(apiBaseUrl, `/api/v1/administration/taho/assigned-talukas`);
-    if (!res.ok) throw new Error('સોંપાયેલ તાલુકાઓની યાદી મેળવવામાં નિષ્ફળ');
-    return res.json();
+    return cachedJsonFetch<any[]>(apiBaseUrl, `/api/v1/administration/taho/assigned-talukas`, {}, 120000);
   },
 
   async getTahoOverview(apiBaseUrl: string, talukaId?: string): Promise<any> {
@@ -1044,9 +1129,12 @@ export const adminService = {
     return cachedJsonFetch<any>(apiBaseUrl, `/api/v1/administration/taho/overview${qs}`, {}, 30000);
   },
 
-  async getTahoHierarchy(apiBaseUrl: string, talukaId?: string): Promise<any> {
-    const qs = talukaId ? `?taluka_id=${encodeURIComponent(talukaId)}` : '';
-    return cachedJsonFetch<any>(apiBaseUrl, `/api/v1/administration/taho/hierarchy${qs}`, {}, 60000);
+  async getTahoHierarchy(apiBaseUrl: string, talukaId?: string, includeGeometry: boolean = true): Promise<any> {
+    const q = new URLSearchParams();
+    if (talukaId) q.set('taluka_id', talukaId);
+    if (!includeGeometry) q.set('include_geometry', 'false');
+    const qs = q.toString() ? `?${q.toString()}` : '';
+    return cachedJsonFetch<any>(apiBaseUrl, `/api/v1/administration/taho/hierarchy${qs}`, {}, includeGeometry ? 60000 : 300000);
   },
 
   async getTahoGisAnalytics(apiBaseUrl: string, params?: Record<string, any>): Promise<any> {
@@ -1103,9 +1191,7 @@ export const adminService = {
 
   async listTahoFws(apiBaseUrl: string, talukaId?: string): Promise<any[]> {
     const qs = talukaId ? `?taluka_id=${encodeURIComponent(talukaId)}` : '';
-    const res = await authFetch(apiBaseUrl, `/api/v1/administration/taho/field-workers${qs}`);
-    if (!res.ok) throw new Error('ફીલ્ડ વર્કર્સની યાદી મેળવવામાં નિષ્ફળ');
-    return res.json();
+    return cachedJsonFetch<any[]>(apiBaseUrl, `/api/v1/administration/taho/field-workers${qs}`, {}, 30000);
   },
 
   async listTahoFWs(apiBaseUrl: string, talukaId?: string): Promise<any[]> {
@@ -1140,9 +1226,7 @@ export const adminService = {
 
   async listTahoCampaigns(apiBaseUrl: string, talukaId?: string): Promise<any[]> {
     const qs = talukaId ? `?taluka_id=${encodeURIComponent(talukaId)}` : '';
-    const res = await authFetch(apiBaseUrl, `/api/v1/administration/taho/campaigns${qs}`);
-    if (!res.ok) throw new Error('ઝુંબેશોની યાદી મેળવવામાં નિષ્ફળ');
-    return res.json();
+    return cachedJsonFetch<any[]>(apiBaseUrl, `/api/v1/administration/taho/campaigns${qs}`, {}, 30000);
   },
 
   async createTahoCampaign(apiBaseUrl: string, payload: any): Promise<any> {
@@ -1165,9 +1249,7 @@ export const adminService = {
     if (params?.page) q.set('page', String(params.page));
     if (params?.page_size) q.set('page_size', String(params.page_size));
     const qs = q.toString() ? `?${q.toString()}` : '';
-    const res = await authFetch(apiBaseUrl, `/api/v1/administration/taho/vaccinations${qs}`);
-    if (!res.ok) throw new Error('રસીકરણ રેકોર્ડ્સ મેળવવામાં નિષ્ફળ');
-    return res.json();
+    return cachedJsonFetch<any>(apiBaseUrl, `/api/v1/administration/taho/vaccinations${qs}`, {}, 20000);
   },
 
   async listTahoAnimals(apiBaseUrl: string, params?: { taluka_id?: string; search?: string; species?: string; village_id?: string; page?: number; page_size?: number }): Promise<any> {
@@ -1179,9 +1261,7 @@ export const adminService = {
     if (params?.page) q.set('page', String(params.page));
     if (params?.page_size) q.set('page_size', String(params.page_size));
     const qs = q.toString() ? `?${q.toString()}` : '';
-    const res = await authFetch(apiBaseUrl, `/api/v1/administration/taho/animals${qs}`);
-    if (!res.ok) throw new Error('પશુ રેકોર્ડ્સ મેળવવામાં નિષ્ફળ');
-    return res.json();
+    return cachedJsonFetch<any>(apiBaseUrl, `/api/v1/administration/taho/animals${qs}`, {}, 20000);
   },
 
   async listTahoFarmers(apiBaseUrl: string, params?: { taluka_id?: string; search?: string; village_id?: string; page?: number; page_size?: number }): Promise<any> {
@@ -1192,9 +1272,7 @@ export const adminService = {
     if (params?.page) q.set('page', String(params.page));
     if (params?.page_size) q.set('page_size', String(params.page_size));
     const qs = q.toString() ? `?${q.toString()}` : '';
-    const res = await authFetch(apiBaseUrl, `/api/v1/administration/taho/farmers${qs}`);
-    if (!res.ok) throw new Error('ખેડૂત રેકોર્ડ્સ મેળવવામાં નિષ્ફળ');
-    return res.json();
+    return cachedJsonFetch<any>(apiBaseUrl, `/api/v1/administration/taho/farmers${qs}`, {}, 20000);
   },
 
   async listTahoSurveillance(apiBaseUrl: string, params?: { taluka_id?: string; village_id?: string; disease_code?: string; status?: string }): Promise<any[]> {
@@ -1204,16 +1282,12 @@ export const adminService = {
     if (params?.disease_code) q.set('disease_code', params.disease_code);
     if (params?.status) q.set('status', params.status);
     const qs = q.toString() ? `?${q.toString()}` : '';
-    const res = await authFetch(apiBaseUrl, `/api/v1/administration/taho/surveillance${qs}`);
-    if (!res.ok) throw new Error('રોગ સર્વેલન્સ રિપોર્ટ્સ મેળવવામાં નિષ્ફળ');
-    return res.json();
+    return cachedJsonFetch<any[]>(apiBaseUrl, `/api/v1/administration/taho/surveillance${qs}`, {}, 20000);
   },
 
   async listTahoDiseaseAlerts(apiBaseUrl: string, talukaId?: string): Promise<any[]> {
     const qs = talukaId ? `?taluka_id=${encodeURIComponent(talukaId)}` : '';
-    const res = await authFetch(apiBaseUrl, `/api/v1/administration/taho/disease-alerts${qs}`);
-    if (!res.ok) throw new Error('રોગ ચેતવણીઓ મેળવવામાં નિષ્ફળ');
-    return res.json();
+    return cachedJsonFetch<any[]>(apiBaseUrl, `/api/v1/administration/taho/disease-alerts${qs}`, {}, 20000);
   },
 
   async seedTahoDemoData(apiBaseUrl: string): Promise<any> {

@@ -71,7 +71,7 @@ export class ReferenceSyncService {
     const data = await res.json();
     const nowIso = new Date().toISOString();
 
-    // Persist scoped reference records within a transaction
+    // Persist scoped reference records cleanly using batched bulkPut inside a single transaction
     await (offlineDb as any).transaction(
       'rw',
       [
@@ -85,102 +85,90 @@ export class ReferenceSyncService {
       ],
       async () => {
         // 1. Villages
-        if (Array.isArray(data.villages)) {
-          for (const v of data.villages) {
-            const village: CachedVillage = {
-              id: v.id,
-              code: v.code,
-              nameGu: v.nameGu || v.name_gu,
-              nameEn: v.nameEn || v.name_en,
-              talukaId: v.talukaId || v.taluka_id,
-              districtId: v.districtId || v.district_id,
-              latitude: v.latitude,
-              longitude: v.longitude,
-              userId,
-              cachedAt: nowIso,
-            };
-            await offlineDb.cached_villages.put(village);
-          }
+        if (Array.isArray(data.villages) && data.villages.length > 0) {
+          const villages: CachedVillage[] = data.villages.map((v: any) => ({
+            id: v.id,
+            code: v.code,
+            nameGu: v.nameGu || v.name_gu,
+            nameEn: v.nameEn || v.name_en,
+            talukaId: v.talukaId || v.taluka_id,
+            districtId: v.districtId || v.district_id,
+            latitude: v.latitude,
+            longitude: v.longitude,
+            userId,
+            cachedAt: nowIso,
+          }));
+          await offlineDb.cached_villages.bulkPut(villages);
         }
 
         // 2. Farmers
-        if (Array.isArray(data.farmers)) {
-          for (const f of data.farmers) {
-            const farmer: CachedFarmer = {
-              id: f.id,
-              villageId: f.villageId || f.village_id,
-              fullName: f.fullName || f.full_name,
-              nameNorm: f.nameNorm || f.name_norm,
-              mobileE164: f.mobileE164 || f.mobile_e164,
-              mobileStatus: f.mobileStatus || f.mobile_status,
-              farmerCode: f.farmerCode || f.farmer_code,
-              registrationStatus: f.registrationStatus || f.registration_status,
-              userId,
-              cachedAt: nowIso,
-            };
-            await offlineDb.cached_farmers.put(farmer);
-          }
+        if (Array.isArray(data.farmers) && data.farmers.length > 0) {
+          const farmers: CachedFarmer[] = data.farmers.map((f: any) => ({
+            id: f.id,
+            villageId: f.villageId || f.village_id,
+            fullName: f.fullName || f.full_name,
+            nameNorm: f.nameNorm || f.name_norm,
+            mobileE164: f.mobileE164 || f.mobile_e164,
+            mobileStatus: f.mobileStatus || f.mobile_status,
+            farmerCode: f.farmerCode || f.farmer_code,
+            registrationStatus: f.registrationStatus || f.registration_status,
+            userId,
+            cachedAt: nowIso,
+          }));
+          await offlineDb.cached_farmers.bulkPut(farmers);
         }
 
         // 3. Animals
-        if (Array.isArray(data.animals)) {
-          for (const a of data.animals) {
-            const animal: CachedAnimal = {
-              id: a.id,
-              animalCode: a.animalCode || a.animal_code,
-              speciesCode: a.speciesCode || a.species_code,
-              breedId: a.breedId || a.breed_id,
-              sex: a.sex,
-              birthDate: a.birthDate || a.birth_date,
-              ageMonthsEstimate: a.ageMonthsEstimate || a.age_months_estimate,
-              farmerId: a.farmerId || a.farmer_id,
-              villageId: a.villageId || a.village_id,
-              registrationStatus: a.registrationStatus || a.registration_status,
-              status: a.status || 'ACTIVE',
-              tag12: a.tag12,
-              userId,
-              cachedAt: nowIso,
-            };
-            await offlineDb.cached_animals.put(animal);
-          }
+        if (Array.isArray(data.animals) && data.animals.length > 0) {
+          const animals: CachedAnimal[] = data.animals.map((a: any) => ({
+            id: a.id,
+            animalCode: a.animalCode || a.animal_code,
+            speciesCode: a.speciesCode || a.species_code,
+            breedId: a.breedId || a.breed_id,
+            sex: a.sex,
+            birthDate: a.birthDate || a.birth_date,
+            ageMonthsEstimate: a.ageMonthsEstimate || a.age_months_estimate,
+            farmerId: a.farmerId || a.farmer_id,
+            villageId: a.villageId || a.village_id,
+            registrationStatus: a.registrationStatus || a.registration_status,
+            status: a.status || 'ACTIVE',
+            tag12: a.tag12,
+            userId,
+            cachedAt: nowIso,
+          }));
+          await offlineDb.cached_animals.bulkPut(animals);
         }
 
         // 4. QR Tokens
-        if (Array.isArray(data.qrTokens || data.qr_tokens)) {
-          const tokens = data.qrTokens || data.qr_tokens;
-          for (const q of tokens) {
-            const qr: CachedQrToken = {
-              token: q.token,
-              animalId: q.animalId || q.animal_id,
-              status: q.status || 'ACTIVE',
-              userId,
-              cachedAt: nowIso,
-            };
-            await offlineDb.cached_qr_tokens.put(qr);
-          }
+        const tokens = data.qrTokens || data.qr_tokens;
+        if (Array.isArray(tokens) && tokens.length > 0) {
+          const qrItems: CachedQrToken[] = tokens.map((q: any) => ({
+            token: q.token,
+            animalId: q.animalId || q.animal_id,
+            status: q.status || 'ACTIVE',
+            userId,
+            cachedAt: nowIso,
+          }));
+          await offlineDb.cached_qr_tokens.bulkPut(qrItems);
         }
 
         // 5. Species Master
-        if (Array.isArray(data.species)) {
-          for (const s of data.species) {
-            const sp: CachedSpecies = {
-              code: s.code,
-              nameGu: s.nameGu || s.name_gu,
-              nameEn: s.nameEn || s.name_en,
-            };
-            await offlineDb.cached_species.put(sp);
-          }
+        if (Array.isArray(data.species) && data.species.length > 0) {
+          const speciesItems: CachedSpecies[] = data.species.map((s: any) => ({
+            code: s.code,
+            nameGu: s.nameGu || s.name_gu,
+            nameEn: s.nameEn || s.name_en,
+          }));
+          await offlineDb.cached_species.bulkPut(speciesItems);
         }
 
         // 6. Programmes Master
-        if (Array.isArray(data.programmes)) {
-          for (const p of data.programmes) {
-            const prog: CachedProgramme = {
-              code: p.code,
-              nameEn: p.nameEn || p.name_en,
-            };
-            await offlineDb.cached_programmes.put(prog);
-          }
+        if (Array.isArray(data.programmes) && data.programmes.length > 0) {
+          const progItems: CachedProgramme[] = data.programmes.map((p: any) => ({
+            code: p.code,
+            nameEn: p.nameEn || p.name_en,
+          }));
+          await offlineDb.cached_programmes.bulkPut(progItems);
         }
 
         // 7. Update Meta

@@ -6,6 +6,8 @@
  * 2. Dairy Cooperative Portal (Dedicated 10-KPI and 8-Chart analytics, member farmers, livestock register, read-only vaccination telemetry, disease surveillance, and exportable reports)
  */
 import { authService } from './authService';
+import { apiCache } from '../utils/apiCache';
+import { invalidateCacheForMutation } from '../lib/queryClient';
 
 export interface CoopSummaryItem {
   id: string;
@@ -338,6 +340,9 @@ async function authFetch(
   path: string,
   options: RequestInit = {}
 ): Promise<Response> {
+  const method = (options.method || 'GET').toUpperCase();
+  const isMutation = ['POST', 'PUT', 'DELETE', 'PATCH'].includes(method);
+
   let token = await authService.getValidAccessToken(apiBaseUrl);
   if (!token) {
     const session = authService.getSession();
@@ -353,10 +358,33 @@ async function authFetch(
     headers['Authorization'] = `Bearer ${token}`;
   }
 
-  return fetch(`${apiBaseUrl}${path}`, {
+  const res = await fetch(`${apiBaseUrl}${path}`, {
     ...options,
     headers,
   });
+
+  if (isMutation && res.ok) {
+    invalidateCacheForMutation(path);
+  }
+
+  return res;
+}
+
+async function cachedCoopGet<T>(apiBaseUrl: string, path: string, errMsg: string, ttlMs: number = 30000): Promise<T> {
+  const session = authService.getSession();
+  const userPrefix = session?.user?.id || 'guest';
+  return apiCache.fetchWithCache<T>(
+    `${apiBaseUrl}${path}`,
+    async () => {
+      const res = await authFetch(apiBaseUrl, path);
+      if (!res.ok) {
+        const err = await res.json().catch(() => null);
+        throw new Error(err?.detail || errMsg);
+      }
+      return res.json();
+    },
+    { ttlMs, userTokenPrefix: userPrefix }
+  );
 }
 
 export const coopService = {
@@ -384,12 +412,12 @@ export const coopService = {
     if (params.limit) q.set('limit', String(params.limit));
     if (params.offset) q.set('offset', String(params.offset));
 
-    const res = await authFetch(apiBaseUrl, `/api/v1/administration/daho/cooperatives?${q.toString()}`);
-    if (!res.ok) {
-      const err = await res.json().catch(() => null);
-      throw new Error(err?.detail || 'ડેરી સહકારી મંડળીઓની યાદી મેળવવામાં નિષ્ફળ');
-    }
-    return res.json();
+    return cachedCoopGet<CoopSummaryItem[]>(
+      apiBaseUrl,
+      `/api/v1/administration/daho/cooperatives?${q.toString()}`,
+      'ડેરી સહકારી મંડળીઓની યાદી મેળવવામાં નિષ્ફળ',
+      30000
+    );
   },
 
   async dahoCreateCooperative(apiBaseUrl: string, payload: CoopRegisterPayload): Promise<CoopDetailItem> {
@@ -525,30 +553,22 @@ export const coopService = {
   // Dairy Cooperative Portal Methods
   // =========================================================================
   async getMyCoopProfile(apiBaseUrl: string): Promise<CoopDetailItem> {
-    const res = await authFetch(apiBaseUrl, `/api/v1/cooperative/me`);
-    if (!res.ok) {
-      const err = await res.json().catch(() => null);
-      throw new Error(err?.detail || 'ડેરી સહકારી પ્રોફાઇલ મેળવવામાં નિષ્ફળ');
-    }
-    return res.json();
+    return cachedCoopGet<CoopDetailItem>(apiBaseUrl, `/api/v1/cooperative/me`, 'ડેરી સહકારી પ્રોફાઇલ મેળવવામાં નિષ્ફળ', 120000);
   },
 
   async getDashboardAnalytics(apiBaseUrl: string, coopId?: string): Promise<CoopDashboardAnalytics> {
     const q = coopId ? `?coop_id=${coopId}` : '';
-    const res = await authFetch(apiBaseUrl, `/api/v1/cooperative/analytics${q}`);
-    if (!res.ok) {
-      const err = await res.json().catch(() => null);
-      throw new Error(err?.detail || 'એનાલિટિક્સ મેળવવામાં નિષ્ફળ');
-    }
-    return res.json();
+    return cachedCoopGet<CoopDashboardAnalytics>(apiBaseUrl, `/api/v1/cooperative/analytics${q}`, 'એનાલિટિક્સ મેળવવામાં નિષ્ફળ', 30000);
   },
 
   async listMemberFarmers(apiBaseUrl: string, search?: string): Promise<CoopMemberFarmerItem[]> {
     const q = new URLSearchParams({ limit: '200' });
     if (search) q.set('search', search);
-    const res = await authFetch(apiBaseUrl, `/api/v1/cooperative/farmers?${q.toString()}`);
-    if (!res.ok) return [];
-    return res.json();
+    try {
+      return await cachedCoopGet<CoopMemberFarmerItem[]>(apiBaseUrl, `/api/v1/cooperative/farmers?${q.toString()}`, 'યાદી નિષ્ફળ', 20000);
+    } catch {
+      return [];
+    }
   },
 
   async linkMemberFarmer(apiBaseUrl: string, farmerId: string, memberNo?: string, joinedOn?: string): Promise<CoopMemberFarmerItem> {
@@ -587,45 +607,43 @@ export const coopService = {
     if (params.status) q.set('status', params.status);
     if (params.search) q.set('search', params.search);
 
-    const res = await authFetch(apiBaseUrl, `/api/v1/cooperative/animals?${q.toString()}`);
-    if (!res.ok) return [];
-    return res.json();
+    try {
+      return await cachedCoopGet<CoopAnimalItem[]>(apiBaseUrl, `/api/v1/cooperative/animals?${q.toString()}`, 'યાદી નિષ્ફળ', 20000);
+    } catch {
+      return [];
+    }
   },
 
   async listVaccinations(apiBaseUrl: string): Promise<CoopVaccinationItem[]> {
-    const res = await authFetch(apiBaseUrl, `/api/v1/cooperative/vaccinations?limit=100`);
-    if (!res.ok) return [];
-    return res.json();
+    try {
+      return await cachedCoopGet<CoopVaccinationItem[]>(apiBaseUrl, `/api/v1/cooperative/vaccinations?limit=100`, 'યાદી નિષ્ફળ', 20000);
+    } catch {
+      return [];
+    }
   },
 
   async listSurveillance(apiBaseUrl: string): Promise<CoopSurveillanceItem[]> {
-    const res = await authFetch(apiBaseUrl, `/api/v1/cooperative/surveillance?limit=50`);
-    if (!res.ok) return [];
-    return res.json();
+    try {
+      return await cachedCoopGet<CoopSurveillanceItem[]>(apiBaseUrl, `/api/v1/cooperative/surveillance?limit=50`, 'યાદી નિષ્ફળ', 20000);
+    } catch {
+      return [];
+    }
   },
 
   async getReports(apiBaseUrl: string, reportType: string): Promise<any> {
-    const res = await authFetch(apiBaseUrl, `/api/v1/cooperative/reports?report_type=${reportType}`);
-    if (!res.ok) return null;
-    return res.json();
+    try {
+      return await cachedCoopGet<any>(apiBaseUrl, `/api/v1/cooperative/reports?report_type=${reportType}`, 'રિપોર્ટ નિષ્ફળ', 30000);
+    } catch {
+      return null;
+    }
   },
 
   async getVillageMapData(apiBaseUrl: string): Promise<CoopVillageMapData> {
-    const res = await authFetch(apiBaseUrl, `/api/v1/cooperative/village-map`);
-    if (!res.ok) {
-      const err = await res.json().catch(() => null);
-      throw new Error(err?.detail || 'નકશા ડેટા લોડ કરવામાં નિષ્ફળ');
-    }
-    return res.json();
+    return cachedCoopGet<CoopVillageMapData>(apiBaseUrl, `/api/v1/cooperative/village-map`, 'નકશા ડેટા લોડ કરવામાં નિષ્ફળ', 60000);
   },
 
   async getVillageDetails(apiBaseUrl: string, villageId: string): Promise<CoopVillageDetailTelemetry> {
-    const res = await authFetch(apiBaseUrl, `/api/v1/cooperative/villages/${villageId}/details`);
-    if (!res.ok) {
-      const err = await res.json().catch(() => null);
-      throw new Error(err?.detail || 'ગામ વિગતો લોડ કરવામાં નિષ્ફળ');
-    }
-    return res.json();
+    return cachedCoopGet<CoopVillageDetailTelemetry>(apiBaseUrl, `/api/v1/cooperative/villages/${villageId}/details`, 'ગામ વિગતો લોડ કરવામાં નિષ્ફળ', 30000);
   },
 
   // Backward compatibility with camps and village progress

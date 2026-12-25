@@ -12,7 +12,7 @@ Executes asynchronous database queries for:
 import uuid
 from datetime import date, datetime, timezone
 from typing import Optional, Set, Tuple,Dict
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.geography import District, Village
 from app.modules.authentication.models import (
@@ -50,20 +50,16 @@ class AuthorizationRepository:
         permissions: Set[str] = set()
         matched_roles = get_role_aliases(role)
 
-        # 1. Role-based active permissions from database
+        # 1 & 2. Combine role permissions and explicit active user grants into a single SQL query
         rp_stmt = select(RolePermission.permission_code).where(RolePermission.role.in_(matched_roles))
-        rp_res = await self.db.execute(rp_stmt)
-        for row in rp_res.fetchall():
-            permissions.add(row[0])
-
-        # 2. Explicit user permission grants (active and unrevoked only)
         up_stmt = select(UserPermissionGrant.permission_code).where(
             UserPermissionGrant.user_id == user_id,
             UserPermissionGrant.revoked_at.is_(None)
         )
-        up_res = await self.db.execute(up_stmt)
-        for row in up_res.fetchall():
-            permissions.add(row[0])
+        combined_stmt = union_all(rp_stmt, up_stmt)
+        for row in (await self.db.execute(combined_stmt)).fetchall():
+            if row[0]:
+                permissions.add(row[0])
 
         # 3. Only if permissions table is unseeded, fall back to default catalog capabilities
         if not permissions:

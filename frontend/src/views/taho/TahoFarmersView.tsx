@@ -13,7 +13,6 @@ import {
   ChevronRight,
   Phone,
   PawPrint,
-  MapPin,
 } from 'lucide-react';
 
 export const TahoFarmersView: React.FC = () => {

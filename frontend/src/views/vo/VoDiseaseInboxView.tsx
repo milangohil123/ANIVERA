@@ -3,11 +3,9 @@ import { useSearchParams } from 'react-router-dom';
 import { Button } from '../../components/common/Button';
 import { DataTable, type Column } from '../../components/common/DataTable';
 import { StatusChip } from '../../components/common/StatusChip';
-import { FormField } from '../../components/common/FormField';
 import { Modal } from '../../components/common/Modal';
 import { StateView } from '../../components/common/StateView';
 import { KpiCard } from '../../components/common/KpiCard';
-import { AttachmentViewer } from '../../components/AttachmentViewer';
 import { useAuth } from '../../context/AuthContext';
 import { voService, type VODiseaseReport } from '../../services/voService';
 import { healthWorkflowService, type FarmerReportItem, type CaseTreatmentPayload } from '../../services/healthWorkflowService';
@@ -19,9 +17,7 @@ import {
   CheckCircle2,
   AlertCircle,
   FileText,
-  ShieldCheck,
   ShieldAlert,
-  Send,
   Camera,
   Stethoscope,
   UserCheck,
@@ -29,8 +25,6 @@ import {
   Plus,
   Trash2,
   X,
-  Clock,
-  PawPrint,
 } from 'lucide-react';
 
 const COMMON_DIAGNOSES = [
@@ -49,8 +43,7 @@ export const VoDiseaseInboxView: React.FC = () => {
   const [searchParams] = useSearchParams();
   const preselectedId = searchParams.get('id');
 
-  const { apiBaseUrl, session, hasPermission } = useAuth();
-  const canConfirmDisease = hasPermission('disease.confirm');
+  const { apiBaseUrl } = useAuth();
 
   // Top Page Tabs
   const [pageTab, setPageTab] = useState<'ASSIGNED_CASES' | 'INBOX'>('ASSIGNED_CASES');
@@ -68,7 +61,7 @@ export const VoDiseaseInboxView: React.FC = () => {
   const [diagnosedDisease, setDiagnosedDisease] = useState<string>('ખરવા-મોવાસા (Foot and Mouth Disease / FMD)');
   const [treatmentProcedure, setTreatmentProcedure] = useState<string>('');
   const [treatmentNotes, setTreatmentNotes] = useState<string>('');
-  const [nextVisitDate, setNextVisitDate] = useState<string>('');
+  const nextVisitDate = '';
   const [medicines, setMedicines] = useState<{ drug_name: string; dosage: string; route?: string }[]>([
     { drug_name: '', dosage: '', route: 'IM' },
   ]);
@@ -86,18 +79,13 @@ export const VoDiseaseInboxView: React.FC = () => {
 
   // Selected Detail & Review Modal
   const [selectedReport, setSelectedReport] = useState<VODiseaseReport | null>(null);
-  const [activeDetailTab, setActiveDetailTab] = useState<'DETAILS' | 'PHOTOS'>('DETAILS');
+  const [, setActiveDetailTab] = useState<'DETAILS' | 'PHOTOS'>('DETAILS');
 
   // Review Form State
-  const [reviewType, setReviewType] = useState('FIELD_INVESTIGATION');
-  const [assessment, setAssessment] = useState('SUSPECTED');
+  const reviewType = 'FIELD_INVESTIGATION';
+  const assessment = 'SUSPECTED';
   const [reviewBasis, setReviewBasis] = useState('');
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
-
-  // Decision Form State (gated by disease.confirm)
-  const [decisionAction, setDecisionAction] = useState<'CONFIRM' | 'DISPROVE' | 'INSUFFICIENT'>('CONFIRM');
-  const [decisionReason, setDecisionReason] = useState('');
-  const [isSubmittingDecision, setIsSubmittingDecision] = useState(false);
 
   const loadAllData = async () => {
     setIsLoading(true);
@@ -279,37 +267,6 @@ export const VoDiseaseInboxView: React.FC = () => {
       });
     } finally {
       setIsSubmittingReview(false);
-    }
-  };
-
-  const handleDecideReport = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedReport) return;
-    if (!decisionReason.trim()) {
-      setNotice({ type: 'error', message: 'નિર્ણય માટેનું અધિકૃત કારણ / ક્લિનિકલ પુરાવો આપવો ફરજિયાત છે.' });
-      return;
-    }
-
-    setIsSubmittingDecision(true);
-    try {
-      const payload: any = { action: decisionAction };
-      if (decisionAction === 'CONFIRM') {
-        payload.confirmation_basis = decisionReason.trim();
-      } else if (decisionAction === 'DISPROVE') {
-        payload.not_confirmed_reason = decisionReason.trim();
-      }
-
-      await voService.decideReport(apiBaseUrl, selectedReport.report_id, payload);
-      setNotice({ type: 'success', message: 'રોગ અહેવાલ પર સત્તાવાર નિર્ણય સફળતાપૂર્વક લેવાયો.' });
-      setSelectedReport(null);
-      await loadAllData();
-    } catch (err) {
-      setNotice({
-        type: 'error',
-        message: err instanceof Error ? err.message : 'નિર્ણય લેવામાં નિષ્ફળ.',
-      });
-    } finally {
-      setIsSubmittingDecision(false);
     }
   };
 

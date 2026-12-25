@@ -5,25 +5,20 @@ import { coopService, type CoopDashboardAnalytics } from '../../services/coopSer
 import { KpiCard } from '../../components/common/KpiCard';
 import { StateView } from '../../components/common/StateView';
 import {
-  Building2,
   Users,
   PawPrint,
   Syringe,
   Megaphone,
   Activity,
-  AlertTriangle,
   MapPin,
   CheckCircle2,
   Clock,
   RotateCcw,
   ChevronRight,
-  TrendingUp,
   BarChart3,
   FileText,
-  ShieldCheck,
   Tent,
   ArrowRight,
-  Layers,
 } from 'lucide-react';
 
 export const CoopDashboard: React.FC = () => {

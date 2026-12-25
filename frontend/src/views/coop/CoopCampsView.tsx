@@ -24,7 +24,6 @@ import {
   RotateCcw,
   Tent,
   Search,
-  Building2,
 } from 'lucide-react';
 
 export const CoopCampsView: React.FC = () => {

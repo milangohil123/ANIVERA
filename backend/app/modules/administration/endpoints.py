@@ -1028,13 +1028,14 @@ async def get_taho_overview(
 @router.get("/taho/hierarchy", summary="Retrieve assigned Taluka GeoJSON boundaries and villages with analytics")
 async def get_taho_hierarchy(
     taluka_id: Optional[uuid.UUID] = Query(None),
+    include_geometry: bool = Query(True, description="Include taluka boundary_geojson polygon"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db_session)
 ):
     if current_user.role not in ("TAHO", "SUPER_ADMIN", "SYS_ADMIN", "DAHO", "COOPERATIVE", "DAIRY_STAFF"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access restricted to authorized officers.")
     service = TahoService(db)
-    return await service.get_taho_hierarchy(current_user, taluka_id)
+    return await service.get_taho_hierarchy(current_user, taluka_id, include_geometry=include_geometry)
 
 
 @router.get("/taho/village-analytics", summary="Retrieve in-depth analytics for a clicked village on the Taluka GIS map")
