@@ -44,7 +44,7 @@ describe('Auth Offline Invariant & 401 Handling', () => {
     expect(await offlineDb.queued_media.count()).toBe(1);
 
     // 3. Perform logout
-    await authService.logout('http://127.0.0.1:8000');
+    await authService.logout('https://pashurakshak-api.onrender.com');
 
     // 4. Verify invariant: Dexie data MUST remain completely untouched
     expect(await offlineDb.queued_events.count()).toBe(1);
