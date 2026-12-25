@@ -215,7 +215,7 @@ export const en = {
     invalidCredentials: 'Login failed. Please verify your credentials.',
     loginFailed: 'Login failed. Please check your credentials.',
     serverError: 'Cannot connect to server. Please check your network.',
-    serverConnectionError: 'Could not connect to server. Please ensure the backend server is running on http://127.0.0.1:8000.',
+    serverConnectionError: 'Could not connect to server. Please ensure the backend server is running on https://pashurakshak-api.onrender.com.',
     otpSendFailed: 'Failed to send OTP.',
     otpVerifyFailed: 'OTP verification failed.',
     backToHome: 'Back to Home',
