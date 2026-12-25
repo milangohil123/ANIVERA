@@ -77,8 +77,7 @@ from app.modules.health_cases.models import (
     TreatmentVerification,
 )
 from app.modules.vaccinations.models import AnimalEvent, VaccinationDetail
-
-API_BASE_URL = "http://127.0.0.1:8000/api/v1"
+API_BASE_URL = "https://pashurakshak-api.onrender.com"
 
 # Target Jamnagar District Master Constants
 JAMNAGAR_DISTRICT_ID = uuid.UUID("3744b316-ac2e-491f-aec6-757cd01b4d92")
